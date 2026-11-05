@@ -776,7 +776,7 @@ function HypeTemplate({ doc }: { doc: PreviewDoc }) {
            but does not move it; without this the last line sat on the trim edge
            instead of the 10%-up position the original has. */
         <div className="text-[11pt] text-slate-900 print:break-inside-avoid text-center" style={{ paddingBottom: '28mm' }}>
-          <div className="font-normal">CV HYPE Media Indonesia</div>
+          <div className="font-normal">HYPE MEDIA INDONESIA CV</div>
           <div className="mt-[24mm]">
             <div>{doc.signatoryName || '—'}</div>
             <div>{doc.signatoryTitle || '—'}</div>
