@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import type { LeadDTO, OIForecastDTO, ProductOffered, UserProfile } from '@/types';
 import { createOIForecast, deleteOIForecast, setOIForecastStatus, updateOIForecastField } from '@/app/actions/forecast-actions';
 import { getLeadById } from '@/app/actions/lead-actions';
-import { ChevronLeft, ChevronRight, Trash2, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Trash2, Plus, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import CurrencyInput from '../common/CurrencyInput';
 import StatusModalClient from '../StatusModalClient';
@@ -537,6 +537,82 @@ export default function OIGrid({
     return { name: 'Worst Case (<50%)', color: 'bg-rose-500 text-white' };
   };
 
+  const handleExportExcel = async () => {
+    if (sortedForecasts.length === 0) {
+      toast.error('Tidak ada data forecast untuk di-export.');
+      return;
+    }
+
+    const toastId = toast.loading(`Menyiapkan file Excel (${sortedForecasts.length} data)...`);
+    try {
+      const XLSX = await import('xlsx');
+
+      const rows = sortedForecasts.map((f, index) => {
+        const scenario = getScenarioInfo(f.successRate || 0).name.split(' (')[0];
+        const milestonesText =
+          (f.milestones ?? []).length === 0
+            ? 'Belum ada riwayat funnel'
+            : (f.milestones ?? [])
+                .map((m) => `${m.stage} (${formatShortMoment(m.at)}${m.by ? ` - ${m.by}` : ''})`)
+                .join(' -> ');
+
+        return {
+          No: index + 1,
+          Scenario: scenario,
+          'Brand Name': f.brandName || 'Unknown Brand',
+          'Camp. Ke': f.campaignNumber || 1,
+          Value: f.value || 0,
+          'B. Ads': f.budgetAds || 0,
+          'B. Creator': f.budgetCreator || 0,
+          'Gross Margin': f.grossMargin || 0,
+          'Real Payment': f.realPayment || 0,
+          'T. GMV': f.targetGmv || 0,
+          'T. Creator': f.targetCreator || 0,
+          'T. Vid Aff': f.targetVideoAffiliate || 0,
+          'T. Vid Int': f.targetVideoInternal || 0,
+          'Success (%)': f.successRate || 0,
+          Status: f.status || '',
+          Tier: f.tier || '-',
+          Category: f.category || '',
+          'Tgl Quotation': f.dateQuotation ? formatIDDate(f.dateQuotation) : '-',
+          'PIC Quotation': f.picQuotation || '-',
+          'Tgl Invoice': f.dateInvoice ? formatIDDate(f.dateInvoice) : '-',
+          'PIC Invoice': f.picInvoice || '-',
+          'Internal Update': f.noteSales || '',
+          'Status Terakhir': milestonesText,
+          'Terakhir Diupdate': f.updatedByName ? `${f.updatedByName} (${formatMoment(f.updatedAt)})` : '-',
+        };
+      });
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(rows);
+
+      // Auto-fit column widths based on header and cell lengths
+      const headers = Object.keys(rows[0]);
+      ws['!cols'] = headers.map((header) => {
+        const maxLen = Math.max(
+          header.length,
+          ...rows.map((r) => String((r as Record<string, unknown>)[header] ?? '').length),
+        );
+        return { wch: Math.min(Math.max(maxLen + 3, 10), 48) };
+      });
+
+      const safeSheetName = `${activeTab}`.replace(/[\\/?*[\]:]/g, '').slice(0, 31) || 'OI Forecast';
+      XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+
+      const safePeriod = (selectedMonthYear || 'All').replace(/\s+/g, '_');
+      const filename = `OI_Forecast_${activeTab}_${safePeriod}.xlsx`;
+      XLSX.writeFile(wb, filename);
+
+      toast.dismiss(toastId);
+      toast.success(`Berhasil mendownload ${sortedForecasts.length} data ke ${filename}!`);
+    } catch (error) {
+      toast.dismiss(toastId);
+      console.error('Export OI Forecast error:', error);
+      toast.error('Gagal mengexport data ke Excel.');
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden min-h-0">
       {/* TOOLBAR */}
@@ -611,12 +687,21 @@ export default function OIGrid({
             </button>
           </div>
         ) : (
-          <button
-            onClick={() => setIsAdding(true)}
-            className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-black transition-all shadow-md shadow-indigo-600/20 active:scale-95"
-          >
-            <Plus className="w-4 h-4" /> Tambah Brand ke Forecast
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleExportExcel}
+              title="Download semua data yang tampil di tabel ke file Excel (.xlsx)"
+              className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-sm font-black transition-all shadow-md shadow-emerald-600/20 active:scale-95"
+            >
+              <Download className="w-4 h-4" /> Export Excel
+            </button>
+            <button
+              onClick={() => setIsAdding(true)}
+              className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-sm font-black transition-all shadow-md shadow-indigo-600/20 active:scale-95"
+            >
+              <Plus className="w-4 h-4" /> Tambah Brand ke Forecast
+            </button>
+          </div>
         )}
       </div>
 
