@@ -668,7 +668,20 @@
 
       if (matchingResult) {
         matchingResult.click();
-        await wait(500);
+        await wait(600);
+
+        // Handle WhatsApp "Percaya bisnis ini? / Trust this business?" modal
+        const dialogBtns = Array.from(
+          document.querySelectorAll('[role="dialog"] button, div[data-animate-modal-popup="true"] button'),
+        );
+        const continueBtn = dialogBtns.find((b) =>
+          /^(lanjutkan obrolan|continue to chat|continue|lanjutkan)$/i.test((b.innerText || '').trim()),
+        );
+        if (continueBtn) {
+          continueBtn.click();
+          await wait(500);
+        }
+
         return { ok: true, phone };
       }
     }
