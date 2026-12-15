@@ -455,6 +455,10 @@
       }
 
       await wait(1400);
+      // Safety: ensure any leftover draft in this chat is cleared before inserting new message
+      await sendWaCommand({ action: 'CLEAR_COMPOSER' });
+      await wait(150);
+
       const text = buildMessageForTarget(target);
       const sendRes = await sendWaCommand({
         action: mode === 'send' ? 'SEND_TEXT' : 'INSERT_TEXT',

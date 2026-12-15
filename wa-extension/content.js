@@ -377,9 +377,11 @@
 
   /**
    * Inject text into WA Web Lexical compose box using execCommand only (no duplicate InputEvent).
+   * Always clears any leftover draft first so old text never gets mixed in.
    */
   function insertTextIntoComposer(text) {
-    if (!text) return clearComposer();
+    const cleared = clearComposer();
+    if (!text) return cleared;
 
     const main = document.querySelector('#main');
     if (!main) return false;
