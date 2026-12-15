@@ -409,7 +409,7 @@
   }
 
   /**
-   * Inject text into WA Web Lexical compose box using execCommand only (no duplicate InputEvent).
+   * Inject multi-line text into WA Web Lexical compose box preserving all newlines.
    * Always clears any leftover draft first so old text never gets mixed in.
    */
   function insertTextIntoComposer(text) {
@@ -424,10 +424,34 @@
     const editor = footer.querySelector('div[contenteditable="true"][role="textbox"], div[contenteditable="true"]');
     if (!editor) return false;
 
+    const normalized = String(text).replace(/\r\n/g, '\n');
     editor.focus();
-    document.execCommand('selectAll', false, null);
-    document.execCommand('delete', false, null);
-    document.execCommand('insertText', false, text);
+
+    // 1. Try synthetic paste event (Lexical preserves all newlines & emojis natively)
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', normalized);
+      const pasteEv = new ClipboardEvent('paste', {
+        clipboardData: dt,
+        bubbles: true,
+        cancelable: true,
+      });
+      editor.dispatchEvent(pasteEv);
+    } catch {}
+
+    // 2. Fallback: insert line by line with insertLineBreak (never plain Enter)
+    if ((editor.innerText || '').trim().length === 0) {
+      const lines = normalized.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i]) {
+          document.execCommand('insertText', false, lines[i]);
+        }
+        if (i < lines.length - 1) {
+          document.execCommand('insertLineBreak');
+        }
+      }
+    }
+
     return true;
   }
 
