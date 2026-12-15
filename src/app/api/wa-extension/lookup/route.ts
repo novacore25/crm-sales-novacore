@@ -48,6 +48,11 @@ export async function POST(request: Request) {
         waClaimedAt: leads.waClaimedAt,
         waLastFollowupAt: leads.waLastFollowupAt,
         waLastFollowupBy: leads.waLastFollowupBy,
+        dateChated: leads.dateChated,
+        dateResponsed: leads.dateResponsed,
+        dateSetMeeting: leads.dateSetMeeting,
+        dateClosed: leads.dateClosed,
+        dateFailed: leads.dateFailed,
         normalizedContact: normExpr,
       })
       .from(leads)
@@ -187,6 +192,11 @@ export async function POST(request: Request) {
               waClaimedAt: lead.waClaimedAt ? lead.waClaimedAt.toISOString() : null,
               waLastFollowupAt: lead.waLastFollowupAt ? lead.waLastFollowupAt.toISOString() : null,
               waLastFollowupBy: lead.waLastFollowupBy,
+              dateChated: lead.dateChated ? lead.dateChated.toISOString() : null,
+              dateResponsed: lead.dateResponsed ? lead.dateResponsed.toISOString() : null,
+              dateSetMeeting: lead.dateSetMeeting ? lead.dateSetMeeting.toISOString() : null,
+              dateClosed: lead.dateClosed ? lead.dateClosed.toISOString() : null,
+              dateFailed: lead.dateFailed ? lead.dateFailed.toISOString() : null,
             }
           : null,
         scrapedLead: scraped ?? null,

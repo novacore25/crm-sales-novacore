@@ -317,6 +317,20 @@
     </main>
   </div>
 
+  <!-- Confirmation Modal for Previously Contacted Lead -->
+  <div id="recontactModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-title">⚠️ Nomor Pernah Dihubungi</div>
+      <div id="recontactBody" class="modal-body"></div>
+      <div class="modal-actions">
+        <button id="recontactSendBtn" class="btn btn-emerald">✅ Tetap Chat</button>
+        <button id="recontactSkipBtn" class="btn btn-secondary">⏭️ Lewati</button>
+        <button id="recontactSkipAllBtn" class="btn btn-primary">⏭️⏭️ Lewati Semua yg Sudah</button>
+        <button id="recontactStopBtn" class="btn btn-danger">⏹️ Stop Blast</button>
+      </div>
+    </div>
+  </div>
+
   <script src="sidepanel.js"></script>
 </body>
 </html>

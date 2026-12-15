@@ -420,6 +420,66 @@
   let dryRunCreatedIds = [];
   let dryRunTargetPhones = [];
 
+  function fmtWib(iso) {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '-';
+    return (
+      d.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Jakarta',
+      }) + ' WIB'
+    );
+  }
+
+  function getLastFunnelDate(lead) {
+    if (!lead) return null;
+    if (lead.status === 'Chated') return lead.dateChated;
+    if (lead.status === 'Responsed') return lead.dateResponsed;
+    if (lead.status === 'Set Meeting') return lead.dateSetMeeting;
+    if (lead.status === 'Close Win' || lead.status === 'Close Lost') return lead.dateClosed;
+    if (lead.status === 'Failed') return lead.dateFailed;
+    return lead.waLastFollowupAt || lead.dateChated;
+  }
+
+  function askRecontactDecision(lead, phone) {
+    return new Promise((resolve) => {
+      const modal = $('recontactModal');
+      const body = $('recontactBody');
+      const pic = lead.waLastFollowupBy || lead.picName || '-';
+      const lastContactAt = fmtWib(lead.waLastFollowupAt || getLastFunnelDate(lead));
+      const funnelDate = fmtWib(getLastFunnelDate(lead));
+
+      body.innerHTML = `
+        <div><strong>Brand:</strong> ${escapeHtml(lead.brandName || '-')} (+${escapeHtml(phone)})</div>
+        <div><strong>Dihubungi Oleh:</strong> ${escapeHtml(pic)}</div>
+        <div><strong>Terakhir Dihubungi:</strong> ${escapeHtml(lastContactAt)}</div>
+        <div><strong>Funnel Terakhir:</strong> <span style="font-weight:800;color:#4f46e5;">${escapeHtml(lead.status)}</span> (${escapeHtml(funnelDate)})</div>
+        <div style="margin-top:6px;color:#92400e;">Apakah tetap ingin mengirim chat lagi ke nomor ini?</div>
+      `;
+
+      modal.classList.remove('hidden');
+
+      const cleanup = (choice) => {
+        modal.classList.add('hidden');
+        $('recontactSendBtn').onclick = null;
+        $('recontactSkipBtn').onclick = null;
+        $('recontactSkipAllBtn').onclick = null;
+        $('recontactStopBtn').onclick = null;
+        resolve(choice);
+      };
+
+      $('recontactSendBtn').onclick = () => cleanup('send');
+      $('recontactSkipBtn').onclick = () => cleanup('skip');
+      $('recontactSkipAllBtn').onclick = () => cleanup('skip_all');
+      $('recontactStopBtn').onclick = () => cleanup('stop');
+    });
+  }
+
   async function runBlast(isDryRun = false) {
     if (queue.length === 0) {
       alert('Target blast kosong! Muat antrean dari Mini Excel atau CRM terlebih dahulu.');
@@ -446,6 +506,7 @@
     const batchSize = Math.max(1, Number($('blastBatchSize').value || 10));
     const batchDelay = isDryRun ? 2 : Math.max(5, Number($('blastBatchDelay').value || 60));
     const autoStatus = $('blastAutoStatus').value;
+    let skipAllContacted = false;
 
     for (let i = 0; i < queue.length; i++) {
       while (blastState.paused && !blastState.stopRequested) {
@@ -457,6 +518,36 @@
       const pct = Math.round(((i + 1) / queue.length) * 100);
       $('blastProgressFill').style.width = `${pct}%`;
       $('blastProgressText').textContent = `${isDryRun ? '[DRY RUN] ' : ''}Memproses ${i + 1}/${queue.length}: ${target.brandName || target.phone}`;
+
+      // Check if this number was previously contacted in CRM
+      if (target.phone) {
+        const checkRes = await apiFetch('/api/wa-extension/lookup', 'POST', { phones: [target.phone] });
+        const existingLead = checkRes.ok ? checkRes.data?.results?.[target.phone]?.lead : null;
+        const alreadyContacted =
+          existingLead &&
+          (existingLead.status !== 'Leads' || existingLead.waLastFollowupAt || existingLead.dateChated);
+
+        if (alreadyContacted) {
+          if (skipAllContacted) {
+            appendBlastLog(`⏭️ Dilewati (pernah dihubungi): ${existingLead.brandName} [${existingLead.status}]`);
+            continue;
+          }
+          const decision = await askRecontactDecision(existingLead, target.phone);
+          if (decision === 'skip') {
+            appendBlastLog(`⏭️ Dilewati user: ${existingLead.brandName} [${existingLead.status}]`);
+            continue;
+          }
+          if (decision === 'skip_all') {
+            skipAllContacted = true;
+            appendBlastLog(`⏭️ Dilewati semua yg sudah pernah dihubungi (${existingLead.brandName})`);
+            continue;
+          }
+          if (decision === 'stop') {
+            blastState.stopRequested = true;
+            break;
+          }
+        }
+      }
 
       const openRes = await sendWaCommand({ action: 'OPEN_CHAT', phone: target.phone });
       if (!openRes.ok) {
