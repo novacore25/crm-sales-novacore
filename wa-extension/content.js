@@ -587,49 +587,93 @@
     return new Promise((r) => setTimeout(r, ms));
   }
 
+  function setNativeInputValue(inputEl, val) {
+    const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+    if (proto && proto.set) {
+      proto.set.call(inputEl, val);
+    } else {
+      inputEl.value = val;
+    }
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function findDrawerSearchInput() {
+    const candidates = Array.from(
+      document.querySelectorAll(
+        'div[contenteditable="true"][data-tab="3"], div[contenteditable="true"][aria-label*="Search"], div[contenteditable="true"][aria-label*="Cari"], div[role="textbox"][contenteditable="true"], input[aria-label*="Search"], input[placeholder*="Search"], input[placeholder*="Cari"], input[type="text"]',
+      ),
+    ).filter((el) => !el.closest('#main') && el.offsetParent !== null);
+    return candidates[0] || null;
+  }
+
   /**
    * Open chat without reloading the WhatsApp Web tab:
-   * 1) Try left Search Box
-   * 2) Try "Obrolan baru" / "New chat" drawer
-   * 3) Fallback to URL navigation
+   * 1) Open "New chat" / "Obrolan baru" drawer (if not already open)
+   * 2) Type +{phone} ONLY into the drawer search box (never inside #main!)
+   * 3) Click matching result; fallback to wa/send anchor
    */
   async function openChatByPhone(rawPhone) {
     const phone = normalizePhone(rawPhone);
     if (!phone) return { ok: false, error: 'Nomor tidak valid' };
 
-    // Try New Chat drawer
-    const newChatBtn =
-      document.querySelector('span[data-icon="new-chat-outline"]')?.closest('button') ||
-      document.querySelector('svg title')?.textContent === 'ic-add'
-        ? document.querySelector('svg title')?.closest('button')
-        : document.querySelector('button[aria-label*="Obrolan baru"], button[aria-label*="New chat"]');
+    const isNewChatOpen = Boolean(
+      document.querySelector('header [aria-label="Back"], header span[data-icon="back"]') &&
+        !document.querySelector('#pane-side'),
+    );
 
-    if (newChatBtn) {
-      newChatBtn.click();
-      await wait(450);
-
-      const searchInput = document.querySelector(
-        'div[contenteditable="true"][data-tab="3"], div[role="textbox"][contenteditable="true"]',
+    if (!isNewChatOpen) {
+      const iconAddTitle = Array.from(document.querySelectorAll('svg title')).find(
+        (t) => t.textContent === 'ic-add',
       );
-      if (searchInput) {
-        searchInput.focus();
-        document.execCommand('selectAll', false, null);
-        document.execCommand('delete', false, null);
-        document.execCommand('insertText', false, `+${phone}`);
-        await wait(900);
+      const newChatBtn =
+        document.querySelector('span[data-icon="new-chat-outline"]')?.closest('button') ||
+        document.querySelector('button[aria-label*="Obrolan baru"], button[aria-label*="New chat"]') ||
+        iconAddTitle?.closest('button');
 
-        const firstResult = document.querySelector(
-          '[data-testid="cell-frame-container"], div[role="listitem"] div[role="button"]',
-        );
-        if (firstResult) {
-          firstResult.click();
-          await wait(500);
-          return { ok: true, phone };
-        }
+      if (newChatBtn) {
+        newChatBtn.click();
+        await wait(450);
       }
     }
 
-    // Fallback: anchor link click or location navigate
+    const searchInput = findDrawerSearchInput();
+    if (searchInput) {
+      searchInput.focus();
+      if (searchInput.tagName === 'INPUT') {
+        setNativeInputValue(searchInput, `+${phone}`);
+      } else {
+        document.execCommand('selectAll', false, null);
+        document.execCommand('delete', false, null);
+        document.execCommand('insertText', false, `+${phone}`);
+      }
+      await wait(950);
+
+      const results = Array.from(
+        document.querySelectorAll(
+          '[data-testid="cell-frame-container"], [role="listitem"], [role="button"]',
+        ),
+      ).filter(
+        (el) =>
+          !el.closest('#main') &&
+          el.offsetParent !== null &&
+          !/^(new group|new contact|new community|grup baru|kontak baru|komunitas baru)$/i.test(
+            (el.innerText || '').trim(),
+          ),
+      );
+
+      const matchingResult =
+        results.find((el) => (el.innerText || '').replace(/\D/g, '').includes(phone.slice(-8))) ||
+        results[0];
+
+      if (matchingResult) {
+        matchingResult.click();
+        await wait(500);
+        return { ok: true, phone };
+      }
+    }
+
+    // Fallback: anchor link click (WA Web handles /send?phone= internally)
     const a = document.createElement('a');
     a.href = `https://web.whatsapp.com/send?phone=${phone}`;
     document.body.appendChild(a);
