@@ -515,6 +515,7 @@
               if (upRes.ok && upRes.data?.lead?.id) {
                 target.id = upRes.data.lead.id;
                 appendBlastLog(`💾 Tersimpan ke Leads (${upRes.data.created ? 'Baru' : 'Update'} -> ${autoStatus})`);
+                void sendWaCommand({ action: 'REFRESH_PHONE', phone: target.phone });
               }
             }
           }
