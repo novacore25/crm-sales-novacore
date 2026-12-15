@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useState } from 'react';
-import { LayoutDashboard, Users, ClipboardCheck, UserCog, LogOut, ShieldCheck, Target, TrendingUp, Menu, Search, FileText, Inbox } from 'lucide-react';
+import { LayoutDashboard, Users, ClipboardCheck, UserCog, LogOut, ShieldCheck, Target, TrendingUp, Menu, Search, FileText, Inbox, MessageSquare } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -183,6 +183,16 @@ export default function Sidebar({
             onClick={() => handleNavClick('/documents')}
             icon={<FileText className="w-5 h-5" />}
             label="Documents"
+            sidebarOpen={sidebarOpen}
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+          />
+
+          <NavItem
+            active={isActive('/extension')}
+            onClick={() => handleNavClick('/extension')}
+            icon={<MessageSquare className="w-5 h-5" />}
+            label="WA Extension"
             sidebarOpen={sidebarOpen}
             onMouseEnter={handleMouseEnter}
             onMouseLeave={handleMouseLeave}

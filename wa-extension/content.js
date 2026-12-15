@@ -1,0 +1,631 @@
+// CoreDesk Sales WA Extension - WhatsApp Web Content Script
+
+(() => {
+  const FUNNEL_STATUSES = [
+    'Leads',
+    'Chated',
+    'Responsed',
+    'Set Meeting',
+    'Hold',
+    'Close Win',
+    'Close Lost',
+    'Failed',
+  ];
+
+  const QUICK_REPLIES = [
+    {
+      label: 'Intro Penawaran',
+      text: 'Halo Kak, salam kenal dari tim Thick and Thin Media Indonesia. Untuk brand {brand}, kami ingin menawarkan kolaborasi campaign TikTok/Affiliate. Boleh kami kirimkan deck & ratecard-nya?',
+    },
+    {
+      label: 'Follow-Up Deck',
+      text: 'Halo Kak, izin follow-up terkait penawaran campaign untuk {brand}. Apakah deck & ratecard-nya sudah sempat dicek? Jika ada yang ingin didiskusikan boleh kabari ya Kak.',
+    },
+    {
+      label: 'Set Meeting',
+      text: 'Halo Kak, terima kasih responnya untuk {brand}. Agar lebih jelas terkait scope & proyeksi hasil, kira-kira kapan ada waktu luang untuk online meeting singkat 15-20 menit?',
+    },
+    {
+      label: 'Reminder Proposal',
+      text: 'Halo Kak, izin reminder untuk proposal / quotation {brand} yang sudah kami kirimkan. Mohon infonya jika ada penyesuaian agar bisa segera kami proses ya Kak.',
+    },
+  ];
+
+  const lookupCache = new Map(); // phone -> lookup result
+  let activePhone = '';
+  let activeLookup = null;
+  let filterStatus = 'ALL';
+  let filterFocusOnly = false;
+  let scanTimer = null;
+
+  function normalizePhone(raw) {
+    if (!raw) return '';
+    let d = String(raw).replace(/\D/g, '');
+    if (!d) return '';
+    if (d.startsWith('00')) d = d.slice(2);
+    if (d.startsWith('620')) d = '62' + d.slice(3);
+    if (d.startsWith('0')) d = '62' + d.slice(1);
+    if (d.startsWith('8') && d.length >= 8 && d.length <= 13) d = '62' + d;
+    if (d.length < 8 || d.length > 16) return '';
+    return d;
+  }
+
+  function statusClass(status) {
+    const s = String(status || '').toLowerCase();
+    if (s === 'chated') return 'cd-status-chated';
+    if (s === 'responsed') return 'cd-status-responsed';
+    if (s === 'set meeting') return 'cd-status-meeting';
+    if (s === 'hold') return 'cd-status-hold';
+    if (s === 'close win') return 'cd-status-win';
+    if (s === 'close lost' || s === 'failed') return 'cd-status-lost';
+    return 'cd-status-leads';
+  }
+
+  function formatRupiah(num) {
+    const n = Number(num || 0);
+    if (!n) return 'Rp 0';
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(n);
+  }
+
+  function apiFetch(path, method = 'GET', body = null) {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage(
+        { type: 'API_FETCH', payload: { path, method, body } },
+        (res) => resolve(res || { ok: false, error: 'No response' }),
+      );
+    });
+  }
+
+  /**
+   * Detect active chat phone accurately from #main messages data-id or #main header,
+   * never from stale URL ?phone= query params.
+   */
+  function detectActivePhone() {
+    const main = document.querySelector('#main');
+    if (!main) return '';
+
+    // 1. Check message bubbles with data-id containing @c.us
+    const msgNodes = main.querySelectorAll('[data-id*="@c.us"]');
+    for (let i = msgNodes.length - 1; i >= 0; i--) {
+      const dataId = msgNodes[i].getAttribute('data-id') || '';
+      const match = dataId.match(/_(\d{8,15})@c\.us/);
+      if (match && match[1]) {
+        const norm = normalizePhone(match[1]);
+        if (norm) return norm;
+      }
+    }
+
+    // 2. Check header avatar img src (u=628xxx) or header text
+    const header = main.querySelector('header');
+    if (header) {
+      const imgs = header.querySelectorAll('img');
+      for (const img of imgs) {
+        const src = img.getAttribute('src') || '';
+        const m = src.match(/u=(\d{8,15})/);
+        if (m && m[1]) {
+          const norm = normalizePhone(m[1]);
+          if (norm) return norm;
+        }
+      }
+      const headerText = header.innerText || '';
+      const phoneMatch = headerText.match(/(\+?\d[\d\s-]{7,18}\d)/);
+      if (phoneMatch && phoneMatch[1]) {
+        const norm = normalizePhone(phoneMatch[1]);
+        if (norm) return norm;
+      }
+    }
+
+    return '';
+  }
+
+  function extractMessagesFromDom() {
+    const main = document.querySelector('#main');
+    if (!main) return [];
+
+    const nodes = Array.from(main.querySelectorAll('[data-id*="@c.us"]'));
+    const inbound = [];
+    const outbound = [];
+
+    for (const node of nodes) {
+      const waMessageId = node.getAttribute('data-id') || '';
+      if (!waMessageId) continue;
+
+      const isOut = waMessageId.startsWith('true_') || Boolean(node.closest('.message-out')) || node.classList.contains('message-out');
+      const direction = isOut ? 'out' : 'in';
+
+      const textEl = node.querySelector('.selectable-text, [data-testid="msg-text"]');
+      const messageText = textEl ? textEl.innerText.trim() : '';
+
+      const metaEl = node.querySelector('[data-pre-plain-text]');
+      const prePlain = metaEl ? metaEl.getAttribute('data-pre-plain-text') || '' : '';
+      let sentAtRaw = prePlain;
+      let senderName = '';
+      const preMatch = prePlain.match(/^\[([^\]]+)\]\s*(.*?):\s*$/);
+      if (preMatch) {
+        sentAtRaw = preMatch[1];
+        senderName = preMatch[2];
+      }
+
+      const item = {
+        waMessageId,
+        direction,
+        senderName: senderName || null,
+        messageText: messageText || '[Media/Attachment]',
+        messageType: messageText ? 'text' : 'media',
+        sentAt: new Date().toISOString(),
+        sentAtRaw,
+      };
+
+      if (direction === 'in') inbound.push(item);
+      else outbound.push(item);
+    }
+
+    return [...inbound.slice(-10), ...outbound.slice(-10)];
+  }
+
+  async function syncCurrentChatMessages(silent = true) {
+    if (!activePhone) return { ok: false, error: 'Nomor chat aktif tidak terdeteksi' };
+    const messages = extractMessagesFromDom();
+    const res = await apiFetch('/api/wa-extension/messages', 'POST', {
+      phone: activePhone,
+      leadId: activeLookup?.lead?.id || null,
+      messages,
+    });
+    if (res.ok && !silent) {
+      await refreshActiveLookup(activePhone, true);
+    }
+    chrome.runtime.sendMessage({
+      type: 'CHAT_SYNCED',
+      payload: { phone: activePhone, count: messages.length },
+    }).catch(() => {});
+    return res;
+  }
+
+  function renderTopBar() {
+    const main = document.querySelector('#main');
+    if (!main) return;
+    const header = main.querySelector('header');
+    if (!header) return;
+
+    let bar = document.getElementById('coredesk-top-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'coredesk-top-bar';
+      header.insertAdjacentElement('afterend', bar);
+    }
+
+    if (!activePhone) {
+      bar.innerHTML = `
+        <div class="cd-row">
+          <span class="cd-brand">CoreDesk CRM</span>
+          <span style="color:#64748b;">Nomor chat tidak terdeteksi (grup / kontak tersimpan tanpa nomor)</span>
+        </div>
+      `;
+      return;
+    }
+
+    const lead = activeLookup?.lead;
+    const scraped = activeLookup?.scrapedLead;
+
+    if (!lead && !scraped) {
+      bar.innerHTML = `
+        <div class="cd-row">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="cd-brand">+${activePhone}</span>
+            <span class="cd-pill cd-status-leads">Belum di CRM</span>
+          </div>
+          <button id="cd-sync-btn" class="cd-btn-secondary">Sync Chat</button>
+        </div>
+      `;
+      bar.querySelector('#cd-sync-btn')?.addEventListener('click', () => syncCurrentChatMessages(false));
+      return;
+    }
+
+    if (!lead && scraped) {
+      bar.innerHTML = `
+        <div class="cd-row">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="cd-brand">${scraped.brandName}</span>
+            <span class="cd-pill cd-status-hold">Penampungan (${scraped.status})</span>
+            ${scraped.category ? `<span style="color:#64748b;">${scraped.category}</span>` : ''}
+          </div>
+          <button id="cd-sync-btn" class="cd-btn-secondary">Sync Chat</button>
+        </div>
+      `;
+      bar.querySelector('#cd-sync-btn')?.addEventListener('click', () => syncCurrentChatMessages(false));
+      return;
+    }
+
+    const replyBadge = activeLookup?.needsReply
+      ? `<span class="cd-pill cd-reply-in">Perlu Balas</span>`
+      : `<span class="cd-pill cd-reply-out">Menunggu Klien</span>`;
+
+    bar.innerHTML = `
+      <div class="cd-row">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="cd-brand">${lead.brandName}</span>
+          <span class="cd-pill ${statusClass(lead.status)}">${lead.status}</span>
+          <span class="cd-pill cd-status-leads">${lead.interestLevel || '-'}</span>
+          ${replyBadge}
+          <span style="color:#475569;font-weight:700;">${formatRupiah(lead.dealValue)}</span>
+          ${lead.category ? `<span style="color:#64748b;">• ${lead.category}</span>` : ''}
+          ${lead.waLastFollowupBy ? `<span style="color:#64748b;">• Follow-up: ${lead.waLastFollowupBy}</span>` : ''}
+        </div>
+        <button id="cd-sync-btn" class="cd-btn-secondary">Sync 10+10</button>
+      </div>
+      <div class="cd-row">
+        <div style="display:flex;align-items:center;gap:6px;flex:1;flex-wrap:wrap;">
+          <select id="cd-inline-status">
+            ${FUNNEL_STATUSES.map((s) => `<option value="${s}" ${lead.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+          <select id="cd-inline-interest">
+            ${['HOT', 'WARM', 'COLD', '-'].map((lvl) => `<option value="${lvl}" ${lead.interestLevel === lvl ? 'selected' : ''}>${lvl}</option>`).join('')}
+          </select>
+          <input id="cd-inline-note" type="text" placeholder="Tambah catatan follow-up..." style="flex:1;min-width:160px;" />
+          <button id="cd-inline-save" class="cd-btn-primary">Simpan</button>
+        </div>
+      </div>
+    `;
+
+    bar.querySelector('#cd-sync-btn')?.addEventListener('click', async () => {
+      const btn = bar.querySelector('#cd-sync-btn');
+      if (btn) btn.textContent = 'Syncing...';
+      await syncCurrentChatMessages(false);
+    });
+
+    bar.querySelector('#cd-inline-save')?.addEventListener('click', async () => {
+      const btn = bar.querySelector('#cd-inline-save');
+      const status = bar.querySelector('#cd-inline-status')?.value;
+      const interestLevel = bar.querySelector('#cd-inline-interest')?.value;
+      const note = bar.querySelector('#cd-inline-note')?.value || '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan...';
+      }
+      const res = await apiFetch('/api/wa-extension/lead-update', 'POST', {
+        leadId: lead.id,
+        status,
+        interestLevel,
+        note,
+      });
+      if (res.ok) {
+        await refreshActiveLookup(activePhone, true);
+      } else if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Gagal';
+      }
+    });
+  }
+
+  /**
+   * Inject text into WA Web Lexical compose box using execCommand only (no duplicate InputEvent).
+   */
+  function insertTextIntoComposer(text) {
+    const main = document.querySelector('#main');
+    if (!main) return false;
+    const footer = main.querySelector('footer');
+    if (!footer) return false;
+
+    const editor = footer.querySelector('div[contenteditable="true"][role="textbox"], div[contenteditable="true"]');
+    if (!editor) return false;
+
+    editor.focus();
+    document.execCommand('selectAll', false, null);
+    document.execCommand('delete', false, null);
+    document.execCommand('insertText', false, text);
+    return true;
+  }
+
+  function clickSendButton() {
+    const main = document.querySelector('#main');
+    if (!main) return false;
+    const sendBtn =
+      main.querySelector('footer button[aria-label="Send"], footer button[aria-label="Kirim"]') ||
+      main.querySelector('footer span[data-icon="send"]')?.closest('button');
+    if (sendBtn) {
+      sendBtn.click();
+      return true;
+    }
+    return false;
+  }
+
+  function renderQuickReplies() {
+    const main = document.querySelector('#main');
+    if (!main) return;
+    const footer = main.querySelector('footer');
+    if (!footer) return;
+
+    let strip = document.getElementById('coredesk-quick-replies');
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.id = 'coredesk-quick-replies';
+      footer.parentElement?.insertBefore(strip, footer);
+    }
+
+    const brandLabel = activeLookup?.lead?.brandName || activeLookup?.scrapedLead?.brandName || 'Kakak';
+    strip.innerHTML = `<span class="cd-qr-label">Quick Reply:</span>`;
+
+    for (const qr of QUICK_REPLIES) {
+      const btn = document.createElement('button');
+      btn.className = 'cd-qr-chip';
+      btn.type = 'button';
+      btn.textContent = qr.label;
+      btn.addEventListener('click', () => {
+        const msg = qr.text.replace(/\{brand\}/gi, brandLabel);
+        insertTextIntoComposer(msg);
+      });
+      strip.appendChild(btn);
+    }
+  }
+
+  async function refreshActiveLookup(phone, force = false) {
+    if (!phone) {
+      activeLookup = null;
+      renderTopBar();
+      renderQuickReplies();
+      return;
+    }
+
+    if (!force && lookupCache.has(phone)) {
+      activeLookup = lookupCache.get(phone);
+      renderTopBar();
+      renderQuickReplies();
+      return;
+    }
+
+    const res = await apiFetch('/api/wa-extension/lookup', 'POST', { phones: [phone] });
+    if (res.ok && res.data?.results?.[phone]) {
+      lookupCache.set(phone, res.data.results[phone]);
+      if (activePhone === phone) {
+        activeLookup = res.data.results[phone];
+        renderTopBar();
+        renderQuickReplies();
+      }
+    }
+  }
+
+  function ensurePaneFilterBar() {
+    const paneSide = document.querySelector('#pane-side');
+    if (!paneSide || document.getElementById('coredesk-pane-filter')) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'coredesk-pane-filter';
+    bar.innerHTML = `
+      <span>🏷️</span>
+      <select id="cd-pane-status-filter" title="Filter Status Funnel">
+        <option value="ALL">Semua Status</option>
+        ${FUNNEL_STATUSES.map((s) => `<option value="${s}">${s}</option>`).join('')}
+      </select>
+      <label title="Hanya tampilkan chat yang terdaftar di CRM">
+        <input type="checkbox" id="cd-pane-focus" />
+        <span>Fokus CRM</span>
+      </label>
+    `;
+
+    paneSide.parentElement?.insertBefore(bar, paneSide);
+
+    bar.querySelector('#cd-pane-status-filter')?.addEventListener('change', (e) => {
+      filterStatus = e.target.value;
+      applyLeftPaneLabels();
+    });
+
+    bar.querySelector('#cd-pane-focus')?.addEventListener('change', (e) => {
+      filterFocusOnly = e.target.checked;
+      applyLeftPaneLabels();
+    });
+  }
+
+  function extractRowPhone(rowEl) {
+    const img = rowEl.querySelector('img');
+    if (img) {
+      const src = img.getAttribute('src') || '';
+      const m = src.match(/u=(\d{8,15})/);
+      if (m && m[1]) {
+        const norm = normalizePhone(m[1]);
+        if (norm) return norm;
+      }
+    }
+    const titleEl = rowEl.querySelector('span[title]');
+    const titleText = titleEl?.getAttribute('title') || '';
+    const phoneMatch = titleText.match(/(\+?\d[\d\s-]{7,18}\d)/);
+    if (phoneMatch && phoneMatch[1]) {
+      return normalizePhone(phoneMatch[1]);
+    }
+    return '';
+  }
+
+  async function scanLeftPane() {
+    ensurePaneFilterBar();
+    const paneSide = document.querySelector('#pane-side');
+    if (!paneSide) return;
+
+    const rows = Array.from(paneSide.querySelectorAll('[role="listitem"], [role="row"]'));
+    const missingPhones = new Set();
+
+    for (const row of rows) {
+      const phone = extractRowPhone(row);
+      if (phone) {
+        row.dataset.cdPhone = phone;
+        if (!lookupCache.has(phone)) {
+          missingPhones.add(phone);
+        }
+      }
+    }
+
+    if (missingPhones.size > 0) {
+      const batch = Array.from(missingPhones).slice(0, 60);
+      const res = await apiFetch('/api/wa-extension/lookup', 'POST', { phones: batch });
+      if (res.ok && res.data?.results) {
+        for (const [p, val] of Object.entries(res.data.results)) {
+          lookupCache.set(p, val);
+        }
+      }
+    }
+
+    applyLeftPaneLabels();
+  }
+
+  function applyLeftPaneLabels() {
+    const paneSide = document.querySelector('#pane-side');
+    if (!paneSide) return;
+
+    const rows = Array.from(paneSide.querySelectorAll('[role="listitem"], [role="row"]'));
+    for (const row of rows) {
+      const phone = row.dataset.cdPhone || extractRowPhone(row);
+      const info = phone ? lookupCache.get(phone) : null;
+      const lead = info?.lead;
+
+      // Filter visibility
+      let visible = true;
+      if (filterFocusOnly && !lead) visible = false;
+      if (filterStatus !== 'ALL' && lead?.status !== filterStatus) visible = false;
+      row.style.display = visible ? '' : 'none';
+
+      if (!lead) continue;
+
+      const titleSpan = row.querySelector('span[title]');
+      if (titleSpan && !row.querySelector('.cd-chat-alias')) {
+        const alias = document.createElement('span');
+        alias.className = 'cd-chat-alias';
+        alias.textContent = lead.brandName;
+        titleSpan.parentElement?.appendChild(alias);
+      }
+
+      if (!row.querySelector('.cd-chat-status-pill')) {
+        const pill = document.createElement('div');
+        pill.className = `cd-chat-status-pill ${statusClass(lead.status)}`;
+        pill.textContent = `${lead.status}${lead.interestLevel && lead.interestLevel !== '-' ? ` • ${lead.interestLevel}` : ''}`;
+        const subContainer = row.querySelector('span[dir="ltr"]')?.parentElement?.parentElement || titleSpan?.parentElement?.parentElement;
+        subContainer?.appendChild(pill);
+      }
+    }
+  }
+
+  function wait(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  /**
+   * Open chat without reloading the WhatsApp Web tab:
+   * 1) Try left Search Box
+   * 2) Try "Obrolan baru" / "New chat" drawer
+   * 3) Fallback to URL navigation
+   */
+  async function openChatByPhone(rawPhone) {
+    const phone = normalizePhone(rawPhone);
+    if (!phone) return { ok: false, error: 'Nomor tidak valid' };
+
+    // Try New Chat drawer
+    const newChatBtn =
+      document.querySelector('span[data-icon="new-chat-outline"]')?.closest('button') ||
+      document.querySelector('svg title')?.textContent === 'ic-add'
+        ? document.querySelector('svg title')?.closest('button')
+        : document.querySelector('button[aria-label*="Obrolan baru"], button[aria-label*="New chat"]');
+
+    if (newChatBtn) {
+      newChatBtn.click();
+      await wait(450);
+
+      const searchInput = document.querySelector(
+        'div[contenteditable="true"][data-tab="3"], div[role="textbox"][contenteditable="true"]',
+      );
+      if (searchInput) {
+        searchInput.focus();
+        document.execCommand('selectAll', false, null);
+        document.execCommand('delete', false, null);
+        document.execCommand('insertText', false, `+${phone}`);
+        await wait(900);
+
+        const firstResult = document.querySelector(
+          '[data-testid="cell-frame-container"], div[role="listitem"] div[role="button"]',
+        );
+        if (firstResult) {
+          firstResult.click();
+          await wait(500);
+          return { ok: true, phone };
+        }
+      }
+    }
+
+    // Fallback: anchor link click or location navigate
+    const a = document.createElement('a');
+    a.href = `https://web.whatsapp.com/send?phone=${phone}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return { ok: true, phone, fallback: true };
+  }
+
+  function checkActiveChatChange() {
+    const detected = detectActivePhone();
+    if (detected !== activePhone) {
+      activePhone = detected;
+      activeLookup = detected ? lookupCache.get(detected) || null : null;
+      renderTopBar();
+      renderQuickReplies();
+      refreshActiveLookup(detected);
+
+      chrome.runtime.sendMessage({
+        type: 'ACTIVE_CHAT_CHANGED',
+        payload: { phone: activePhone },
+      }).catch(() => {});
+    } else if (document.querySelector('#main') && !document.getElementById('coredesk-top-bar')) {
+      renderTopBar();
+      renderQuickReplies();
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (!msg || !msg.action) return false;
+
+    if (msg.action === 'GET_ACTIVE_CHAT') {
+      sendResponse({ ok: true, phone: activePhone, lookup: activeLookup });
+      return false;
+    }
+
+    if (msg.action === 'OPEN_CHAT') {
+      openChatByPhone(msg.phone).then(sendResponse);
+      return true;
+    }
+
+    if (msg.action === 'INSERT_TEXT') {
+      const ok = insertTextIntoComposer(msg.text || '');
+      sendResponse({ ok });
+      return false;
+    }
+
+    if (msg.action === 'SEND_TEXT') {
+      const inserted = insertTextIntoComposer(msg.text || '');
+      if (!inserted) {
+        sendResponse({ ok: false, error: 'Kolom ketik WA belum siap' });
+        return false;
+      }
+      setTimeout(() => {
+        const sent = clickSendButton();
+        sendResponse({ ok: sent });
+      }, 300);
+      return true;
+    }
+
+    if (msg.action === 'SYNC_CHAT') {
+      syncCurrentChatMessages(false).then(sendResponse);
+      return true;
+    }
+
+    return false;
+  });
+
+  // Observe DOM changes passively
+  const observer = new MutationObserver(() => {
+    checkActiveChatChange();
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(scanLeftPane, 700);
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
+  setInterval(checkActiveChatChange, 1500);
+})();

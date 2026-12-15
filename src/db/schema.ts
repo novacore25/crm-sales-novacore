@@ -7,6 +7,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  serial,
   text,
   timestamp,
   uuid,
@@ -119,6 +120,12 @@ export const leads = pgTable(
      * though no migration file created it.
      */
     picName: text('pic_name'),
+
+    waClaimedBy: text('wa_claimed_by'),
+    waClaimedByName: text('wa_claimed_by_name'),
+    waClaimedAt: timestamp('wa_claimed_at', { withTimezone: true }),
+    waLastFollowupAt: timestamp('wa_last_followup_at', { withTimezone: true }),
+    waLastFollowupBy: text('wa_last_followup_by'),
 
     isDeleted: boolean('is_deleted').default(false),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -829,3 +836,53 @@ export const scrapedLeadsRelations = relations(scrapedLeads, ({ one }) => ({
 
 export type ScrapedLead = typeof scrapedLeads.$inferSelect;
 export type NewScrapedLead = typeof scrapedLeads.$inferInsert;
+
+// ---------------------------------------------------------------------------
+// WA Extension: PIC Bearer Tokens & Synced WhatsApp Messages
+// ---------------------------------------------------------------------------
+
+export const extensionTokens = pgTable(
+  'extension_tokens',
+  {
+    id: serial('id').primaryKey(),
+    userId: text('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    tokenPrefix: text('token_prefix').notNull(),
+    label: text('label'),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+  },
+  (t) => [index('extension_tokens_user_id_idx').on(t.userId)],
+);
+
+export const waMessages = pgTable(
+  'wa_messages',
+  {
+    id: serial('id').primaryKey(),
+    phoneNormalized: text('phone_normalized').notNull(),
+    leadId: text('lead_id').references(() => leads.id, { onDelete: 'set null' }),
+    waAccount: text('wa_account'),
+    waMessageId: text('wa_message_id').notNull(),
+    direction: text('direction').notNull(),
+    senderName: text('sender_name'),
+    messageText: text('message_text'),
+    quotedMessageText: text('quoted_message_text'),
+    messageType: text('message_type').default('text'),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    sentAtRaw: text('sent_at_raw'),
+    syncedByUserId: text('synced_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    syncedByName: text('synced_by_name'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('wa_messages_phone_msg_unique').on(t.phoneNormalized, t.waMessageId),
+    index('wa_messages_phone_idx').on(t.phoneNormalized),
+    index('wa_messages_lead_id_idx').on(t.leadId),
+  ],
+);
+
+export type ExtensionToken = typeof extensionTokens.$inferSelect;
+export type WaMessage = typeof waMessages.$inferSelect;

@@ -37,9 +37,10 @@ export async function proxy(request: NextRequest) {
   const isLoginRoute = pathname === '/login';
   const isAuthRoute = pathname.startsWith('/api/auth');
   const isSyncRoute = pathname === '/sync-brands';
+  const isWaExtRoute = pathname.startsWith('/api/wa-extension');
 
   if (!session?.user) {
-    if (isLoginRoute || isAuthRoute || isSyncRoute) {
+    if (isLoginRoute || isAuthRoute || isSyncRoute || isWaExtRoute) {
       return NextResponse.next();
     }
     const url = request.nextUrl.clone();

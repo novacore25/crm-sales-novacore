@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CoreDesk WA Extension</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="dot" id="connDot"></span>
+        <div>
+          <div class="title">CoreDesk WA</div>
+          <div class="subtitle" id="userBadge">Belum terhubung</div>
+        </div>
+      </div>
+      <button id="toggleSettingsBtn" class="icon-btn" title="Pengaturan Server & Token">⚙️</button>
+    </header>
+
+    <!-- Settings Panel -->
+    <section id="settingsPanel" class="card hidden">
+      <div class="section-title">Pengaturan Koneksi CRM</div>
+      <label class="field">
+        <span>Server URL</span>
+        <input type="text" id="serverUrlInput" placeholder="https://sales.tntkreatif.com" />
+      </label>
+      <label class="field">
+        <span>Token PIC (dari menu WA Extension di CRM)</span>
+        <input type="password" id="picTokenInput" placeholder="tntext_..." />
+      </label>
+      <div class="row-actions">
+        <button id="saveSettingsBtn" class="btn btn-primary">Simpan &amp; Tes Koneksi</button>
+      </div>
+      <div id="settingsMsg" class="msg-line"></div>
+    </section>
+
+    <!-- Main Tabs -->
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="queue">📋 Antrean &amp; Lead</button>
+      <button class="tab-btn" data-tab="blast">🚀 Blast WA</button>
+    </nav>
+
+    <!-- TAB 1: ANTREAN & LEAD -->
+    <main id="tab-queue" class="tab-content active">
+      <!-- Quick Search -->
+      <section class="card">
+        <div class="section-title">Cari Cepat Lead</div>
+        <div class="search-row">
+          <input type="text" id="quickSearchInput" placeholder="Cari Brand / PIC / Nomor..." />
+          <button id="quickSearchBtn" class="btn btn-secondary">Cari</button>
+        </div>
+        <div id="quickSearchResults" class="search-results hidden"></div>
+      </section>
+
+      <!-- Queue Source Switcher -->
+      <section class="card">
+        <div class="source-tabs">
+          <button class="source-btn active" data-source="excel">📊 Paste Mini Excel</button>
+          <button class="source-btn" data-source="crm">🗂️ Tarik Leads CRM</button>
+        </div>
+
+        <!-- Source A: Mini Excel 2 Columns -->
+        <div id="source-excel" class="source-panel active">
+          <p class="hint">
+            Copy 2 kolom (<strong>Brand</strong> &amp; <strong>No. WhatsApp</strong>) dari Excel/Sheets lalu <strong>Paste (Ctrl+V)</strong> di dalam tabel di bawah:
+          </p>
+          <div class="mini-excel-wrap">
+            <table class="mini-excel" id="miniExcelTable">
+              <thead>
+                <tr>
+                  <th style="width:28px;">#</th>
+                  <th>Brand</th>
+                  <th>No. WhatsApp</th>
+                  <th style="width:26px;"></th>
+                </tr>
+              </thead>
+              <tbody id="miniExcelBody"></tbody>
+            </table>
+          </div>
+          <div class="row-actions" style="margin-top:8px;">
+            <button id="addExcelRowBtn" class="btn btn-secondary">+ Baris</button>
+            <button id="clearExcelBtn" class="btn btn-secondary">Bersihkan</button>
+            <button id="loadExcelQueueBtn" class="btn btn-primary">Muat Antrean</button>
+          </div>
+        </div>
+
+        <!-- Source B: Pull CRM Queue -->
+        <div id="source-crm" class="source-panel hidden">
+          <div class="filter-grid">
+            <label class="field">
+              <span>Status Funnel</span>
+              <select id="qStatusFilter"><option value="ALL">Semua Status</option></select>
+            </label>
+            <label class="field">
+              <span>Interest</span>
+              <select id="qInterestFilter">
+                <option value="ALL">Semua</option>
+                <option value="HOT">HOT</option>
+                <option value="WARM">WARM</option>
+                <option value="COLD">COLD</option>
+                <option value="-">-</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>PIC</span>
+              <select id="qPicFilter"><option value="ALL">Semua PIC</option></select>
+            </label>
+            <label class="field">
+              <span>Claim (Lock 4 Jam)</span>
+              <select id="qClaimFilter">
+                <option value="unclaimed">Belum Di-claim</option>
+                <option value="all">Semua</option>
+                <option value="mine">Milik Saya</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Cooldown Follow-Up</span>
+              <select id="qCooldownFilter">
+                <option value="0">Tanpa Batas</option>
+                <option value="24">Lewati &lt; 24 Jam</option>
+                <option value="48">Lewati &lt; 48 Jam</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Giliran Balas</span>
+              <select id="qReplyFilter">
+                <option value="all">Semua</option>
+                <option value="needs_reply">Perlu Balas</option>
+              </select>
+            </label>
+          </div>
+          <div class="row-actions" style="margin-top:8px;">
+            <button id="pullQueueBtn" class="btn btn-primary">Tarik Antrean</button>
+            <button id="claim20Btn" class="btn btn-emerald">🔒 Ambil 20</button>
+            <button id="releaseClaimBtn" class="btn btn-secondary">🔓 Lepas Kunci</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Active Queue Navigator & Lead Inspector -->
+      <section class="card" id="activeLeadCard">
+        <div class="nav-header">
+          <div class="section-title" id="queueCounter">Antrean: 0 / 0</div>
+          <div class="nav-btns">
+            <button id="prevQueueBtn" class="btn btn-secondary">◀ Prev</button>
+            <button id="nextQueueBtn" class="btn btn-secondary">Next ▶</button>
+          </div>
+        </div>
+
+        <div id="activeLeadInfo" class="lead-box">
+          <div class="empty-state">Muat antrean atau buka chat di WhatsApp Web untuk mulai.</div>
+        </div>
+
+        <div class="row-actions" style="margin-top:8px;">
+          <button id="openChatBtn" class="btn btn-emerald">💬 Buka Chat WA</button>
+          <button id="syncChatBtn" class="btn btn-secondary">🔄 Sync 10+10 Chat</button>
+        </div>
+
+        <!-- Update Funnel & Notes -->
+        <div class="divider"></div>
+        <div class="section-title">Update Funnel &amp; Catatan</div>
+        <div class="filter-grid">
+          <label class="field">
+            <span>Status Funnel</span>
+            <select id="editStatusSelect"></select>
+          </label>
+          <label class="field">
+            <span>Interest</span>
+            <select id="editInterestSelect">
+              <option value="HOT">HOT</option>
+              <option value="WARM">WARM</option>
+              <option value="COLD">COLD</option>
+              <option value="-">-</option>
+            </select>
+          </label>
+        </div>
+        <label class="field" style="margin-top:6px;">
+          <span>Catatan / Note</span>
+          <textarea id="editNoteInput" rows="2" placeholder="Hasil follow-up..."></textarea>
+        </label>
+        <div class="row-actions" style="margin-top:6px;">
+          <button id="saveLeadBtn" class="btn btn-primary">Simpan</button>
+          <button id="saveNextLeadBtn" class="btn btn-emerald">Simpan &amp; Next ▶</button>
+        </div>
+
+        <!-- Synced Chat & Notes -->
+        <div class="divider"></div>
+        <div class="section-title">Histori Chat DB (Handover) &amp; Notes</div>
+        <div id="historyBox" class="history-box"></div>
+      </section>
+    </main>
+
+    <!-- TAB 2: BLAST WA -->
+    <main id="tab-blast" class="tab-content hidden">
+      <section class="card">
+        <div class="nav-header">
+          <div class="section-title">Target Blast</div>
+          <span class="badge" id="blastTargetCount">0 Target</span>
+        </div>
+        <p class="hint">Target diambil otomatis dari antrean yang sedang dimuat (Mini Excel atau CRM).</p>
+      </section>
+
+      <section class="card">
+        <div class="nav-header">
+          <div class="section-title">Template Pesan (Acak)</div>
+          <button id="addTemplateBtn" class="btn btn-secondary">+ Template</button>
+        </div>
+        <p class="hint">Dukung spintax <code>{Halo|Hai|Permisi}</code> &amp; variabel <code>{brand}</code>, <code>{pic}</code>, <code>{produk}</code>, atau custom <code>{nama_var}</code>.</p>
+        <div id="templatesList" class="templates-list"></div>
+
+        <div id="customVarsSection" class="hidden" style="margin-top:8px;">
+          <div class="section-title">Variabel Custom</div>
+          <div id="customVarsInputs" class="filter-grid"></div>
+        </div>
+
+        <div class="divider"></div>
+        <div class="section-title">Live Preview (Target #1)</div>
+        <div id="blastPreviewBox" class="preview-box">-</div>
+      </section>
+
+      <section class="card">
+        <div class="section-title">Pengaturan Blast</div>
+        <div class="filter-grid">
+          <label class="field">
+            <span>Jeda Min (detik)</span>
+            <input type="number" id="blastDelayMin" value="15" min="5" />
+          </label>
+          <label class="field">
+            <span>Jeda Max (detik)</span>
+            <input type="number" id="blastDelayMax" value="30" min="5" />
+          </label>
+          <label class="field">
+            <span>Ukuran Batch</span>
+            <input type="number" id="blastBatchSize" value="10" min="1" />
+          </label>
+          <label class="field">
+            <span>Jeda Batch (detik)</span>
+            <input type="number" id="blastBatchDelay" value="60" min="5" />
+          </label>
+          <label class="field">
+            <span>Mode Kirim</span>
+            <select id="blastMode">
+              <option value="draft">Draft Saja (Aman)</option>
+              <option value="send">Auto-Send</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Auto-Update Status</span>
+            <select id="blastAutoStatus">
+              <option value="">Tidak Diubah</option>
+              <option value="Chated">Chated</option>
+              <option value="Responsed">Responsed</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="row-actions" style="margin-top:10px;">
+          <button id="blastStartBtn" class="btn btn-emerald">▶ Mulai</button>
+          <button id="blastPauseBtn" class="btn btn-secondary" disabled>⏸️ Pause</button>
+          <button id="blastStopBtn" class="btn btn-danger" disabled>⏹️ Stop</button>
+        </div>
+
+        <div class="progress-wrap" style="margin-top:10px;">
+          <div class="progress-bar"><div id="blastProgressFill" class="progress-fill" style="width:0%"></div></div>
+          <div id="blastProgressText" class="hint" style="margin-top:4px;">Siap dijalankan</div>
+        </div>
+        <div id="blastLog" class="blast-log"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>
