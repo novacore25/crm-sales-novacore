@@ -141,6 +141,8 @@
 
       const items = [];
       let idleScrolls = 0;
+      let checkedCount = 0;
+      let skippedDupes = 0;
 
       while (items.length < targetCount && idleScrolls < 45 && !isStopped) {
         const allCards = Array.from(document.querySelectorAll('.rounded-4'));
@@ -148,7 +150,10 @@
 
         if (!pendingCards.length) {
           idleScrolls++;
-          update(`[${items.length}/${targetCount}] Memuat data...`, items.length);
+          update(
+            `[${items.length}/${targetCount}] Scroll memuat data... (cek ${checkedCount}, duplikat ${skippedDupes})`,
+            items.length,
+          );
           if (idleScrolls % 2 === 0) {
             window.scrollBy({ top: -500, behavior: 'smooth' });
             await wait(900);
@@ -186,6 +191,7 @@
         for (let i = 0; i < pendingCards.length && items.length < targetCount && !isStopped; i++) {
           const card = pendingCards[i];
           card.setAttribute('data-tnt-scraped', 'true');
+          checkedCount++;
 
           const brandEl = card.querySelector('.bg-neutral-bg3 .arco-typography') || card.querySelector('.bg-neutral-bg3');
           let brand = '-';
@@ -218,6 +224,11 @@
           if (brand && brand !== '-') {
             const bLower = brand.toLowerCase().trim();
             if (knownBrands.has(bLower) || items.some((it) => it.brand.toLowerCase().trim() === bLower)) {
+              skippedDupes++;
+              update(
+                `[${items.length}/${targetCount}] Skip duplikat: ${brand} (cek ${checkedCount}, skip ${skippedDupes})`,
+                items.length,
+              );
               continue;
             }
           }
@@ -406,8 +417,13 @@
     if (!msg || !msg.action) return false;
 
     if (msg.action === 'START_SCRAPE') {
-      runScrape(Number(msg.targetCount || 50), msg.manualCategory || '').then(sendResponse);
-      return true;
+      if (isScraping) {
+        sendResponse({ ok: false, error: 'Scraping sedang berjalan.' });
+        return false;
+      }
+      sendResponse({ ok: true, started: true });
+      void runScrape(Number(msg.targetCount || 50), msg.manualCategory || '');
+      return false;
     }
 
     if (msg.action === 'STOP_SCRAPE') {
