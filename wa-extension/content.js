@@ -672,7 +672,9 @@
 
         // Handle WhatsApp "Percaya bisnis ini? / Trust this business?" modal
         const dialogBtns = Array.from(
-          document.querySelectorAll('[role="dialog"] button, div[data-animate-modal-popup="true"] button'),
+          document.querySelectorAll(
+            '[role="dialog"] button, [role="dialog"] [role="button"], div[data-animate-modal-popup="true"] button, div[data-animate-modal-popup="true"] [role="button"]',
+          ),
         );
         const continueBtn = dialogBtns.find((b) =>
           /^(lanjutkan obrolan|continue to chat|continue|lanjutkan)$/i.test((b.innerText || '').trim()),
