@@ -85,6 +85,15 @@ export async function ensureWaExtensionSchema() {
       ALTER TABLE "leads" ADD COLUMN IF NOT EXISTS "wa_last_followup_at" timestamptz;
       ALTER TABLE "leads" ADD COLUMN IF NOT EXISTS "wa_last_followup_by" text;
       CREATE INDEX IF NOT EXISTS "leads_wa_claimed_by_idx" ON "leads" ("wa_claimed_by");
+
+      UPDATE "leads"
+      SET "lead_source" = 'WA Extension'
+      WHERE "lead_source" = 'WA Extension (Dry Run)'
+        AND EXISTS (
+          SELECT 1 FROM "lead_notes" n
+          WHERE n."lead_id" = "leads"."id"
+            AND n."text" NOT LIKE '[DRY RUN]%'
+        );
     `);
     schemaEnsured = true;
   } catch (err) {

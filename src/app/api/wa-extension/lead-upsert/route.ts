@@ -81,6 +81,9 @@ export async function POST(request: Request) {
         waLastFollowupBy: user.name,
         updatedAt: now,
       };
+      if (existing.leadSource === 'WA Extension (Dry Run)') {
+        patch.leadSource = inputSource || 'WA Extension';
+      }
       if (validInterest !== '-' && validInterest !== existing.interestLevel) {
         patch.interestLevel = validInterest;
       }

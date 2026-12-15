@@ -1,4 +1,4 @@
-import { and, eq, ilike, inArray } from 'drizzle-orm';
+import { and, eq, ilike, inArray, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { funnelHistory, leadNotes, leads, scrapedLeads } from '@/db/schema';
 import { requireExtensionUser, waExtJson, waExtOptionsResponse } from '@/lib/wa-extension';
@@ -19,7 +19,13 @@ export async function POST(request: Request) {
       ? body.leadIds.map(String).filter(Boolean)
       : [];
 
-    // Find dry-run leads created by this user (only those marked WA Extension (Dry Run))
+    // Only delete dry-run leads that have NO real (non-[DRY RUN]) notes
+    const noRealNotesCond = sql`NOT EXISTS (
+      SELECT 1 FROM lead_notes n
+      WHERE n.lead_id = ${leads.id}
+        AND n.text NOT LIKE '[DRY RUN]%'
+    )`;
+
     const dryLeads = await db
       .select({ id: leads.id })
       .from(leads)
@@ -28,10 +34,12 @@ export async function POST(request: Request) {
           ? and(
               inArray(leads.id, requestedIds),
               eq(leads.leadSource, 'WA Extension (Dry Run)'),
+              noRealNotesCond,
             )
           : and(
               eq(leads.leadSource, 'WA Extension (Dry Run)'),
               eq(leads.picName, user.name),
+              noRealNotesCond,
             ),
       );
 
