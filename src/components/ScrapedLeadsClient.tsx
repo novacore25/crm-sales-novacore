@@ -21,7 +21,8 @@ import {
   AlertCircle, 
   GitMerge, 
   ChevronRight,
-  ShieldAlert
+  ShieldAlert,
+  Download
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ScrapedLeadRow } from '@/app/actions/scraped-lead-actions';
@@ -831,6 +832,70 @@ export default function ScrapedLeadsClient({
     }
   };
 
+  // Aksi Export Excel untuk Leads Terpilih
+  const handleExportExcel = async () => {
+    if (!selectedIds.size) return;
+    const selectedRows = filteredLeads.filter((l) => selectedIds.has(l.id));
+    const exportTarget =
+      selectedRows.length > 0 ? selectedRows : leadsList.filter((l) => selectedIds.has(l.id));
+
+    if (exportTarget.length === 0) {
+      toast.error('Tidak ada leads terpilih untuk di-export.');
+      return;
+    }
+
+    const toastId = toast.loading(`Menyiapkan file Excel untuk ${exportTarget.length} leads terpilih...`);
+    try {
+      const XLSX = await import('xlsx');
+
+      const statusLabel = (status: string) => {
+        if (status === 'pending') return 'Pending';
+        if (status === 'promoted') return 'Sudah Ditarik';
+        if (status === 'ignored') return 'Diabaikan';
+        return status;
+      };
+
+      const rows = exportTarget.map((item, index) => ({
+        No: index + 1,
+        Brand: item.brandName || '-',
+        'Waktu Scraping': `${formatScrapedDate(item.scrapedAt)} ${formatScrapedTime(item.scrapedAt)}`.trim(),
+        Kategori: item.category || '-',
+        'Kontak WhatsApp': item.contact ? `+${item.contact}` : '-',
+        Email: item.email || '-',
+        'Sampel Produk': item.productName || '-',
+        Status: statusLabel(item.status),
+        'Kemiripan / Duplikat': item.matchedLead
+          ? `Mirip dengan ${item.matchedLead.brandName}`
+          : 'Brand Baru',
+      }));
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(rows);
+
+      const headers = Object.keys(rows[0]);
+      ws['!cols'] = headers.map((header) => {
+        const maxLen = Math.max(
+          header.length,
+          ...rows.map((r) => String((r as Record<string, unknown>)[header] ?? '').length),
+        );
+        return { wch: Math.min(Math.max(maxLen + 3, 10), 48) };
+      });
+
+      XLSX.utils.book_append_sheet(wb, ws, 'Penampungan Leads');
+
+      const today = new Date().toISOString().split('T')[0];
+      const filename = `Penampungan_Leads_Selected_${today}.xlsx`;
+      XLSX.writeFile(wb, filename);
+
+      toast.dismiss(toastId);
+      toast.success(`Berhasil mendownload ${exportTarget.length} leads ke ${filename}!`);
+    } catch (error) {
+      toast.dismiss(toastId);
+      console.error('Export Penampungan Leads error:', error);
+      toast.error('Gagal mengexport data ke Excel.');
+    }
+  };
+
   const copyToClipboard = () => {
     navigator.clipboard.writeText(bookmarkletCode);
     setCopiedBookmarklet(true);
@@ -1150,7 +1215,16 @@ export default function ScrapedLeadsClient({
             <span>{selectedIds.size} leads terpilih</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleExportExcel}
+              title="Download leads terpilih ke file Excel (.xlsx)"
+              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-bold flex items-center gap-1.5 shadow-sm transition-all"
+            >
+              <Download className="w-4 h-4" />
+              <span>Export Excel ({selectedIds.size})</span>
+            </button>
+
             <button
               onClick={() => {
                 if (detectedScrapedCategory) {
