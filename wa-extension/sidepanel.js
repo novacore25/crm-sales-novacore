@@ -480,6 +480,37 @@
     });
   }
 
+  function askExistingRoomDecision(target, roomState) {
+    return new Promise((resolve) => {
+      const modal = $('recontactModal');
+      const body = $('recontactBody');
+
+      body.innerHTML = `
+        <div><strong>Target:</strong> ${escapeHtml(target.brandName || '-')} (+${escapeHtml(target.phone)})</div>
+        <div><strong>Room WA:</strong> ${escapeHtml(roomState.headerTitle || target.phone)}</div>
+        <div><strong>Riwayat di Room:</strong> <span style="font-weight:800;color:#b45309;">${roomState.totalMessages} pesan</span> (${roomState.inCount} masuk, ${roomState.outCount} keluar)</div>
+        ${roomState.lastMessageText ? `<div style="margin-top:4px;font-style:italic;color:#475569;">"${escapeHtml(roomState.lastMessageText)}"</div>` : ''}
+        <div style="margin-top:6px;color:#92400e;">Room chat ini sudah berisi percakapan sebelumnya. Tetap kirim lagi?</div>
+      `;
+
+      modal.classList.remove('hidden');
+
+      const cleanup = (choice) => {
+        modal.classList.add('hidden');
+        $('recontactSendBtn').onclick = null;
+        $('recontactSkipBtn').onclick = null;
+        $('recontactSkipAllBtn').onclick = null;
+        $('recontactStopBtn').onclick = null;
+        resolve(choice);
+      };
+
+      $('recontactSendBtn').onclick = () => cleanup('send');
+      $('recontactSkipBtn').onclick = () => cleanup('skip');
+      $('recontactSkipAllBtn').onclick = () => cleanup('skip_all');
+      $('recontactStopBtn').onclick = () => cleanup('stop');
+    });
+  }
+
   async function runBlast(isDryRun = false) {
     if (queue.length === 0) {
       alert('Target blast kosong! Muat antrean dari Mini Excel atau CRM terlebih dahulu.');
@@ -507,6 +538,7 @@
     const batchDelay = isDryRun ? 2 : Math.max(5, Number($('blastBatchDelay').value || 60));
     const autoStatus = $('blastAutoStatus').value;
     let skipAllContacted = false;
+    const seenPhones = new Set();
 
     for (let i = 0; i < queue.length; i++) {
       while (blastState.paused && !blastState.stopRequested) {
@@ -515,6 +547,11 @@
       if (blastState.stopRequested) break;
 
       const target = queue[i];
+      if (!target.phone || seenPhones.has(target.phone)) {
+        appendBlastLog(`⏭️ Dilewati (nomor duplikat/kosong di antrean): ${target.brandName || target.phone}`);
+        continue;
+      }
+      seenPhones.add(target.phone);
       const pct = Math.round(((i + 1) / queue.length) * 100);
       $('blastProgressFill').style.width = `${pct}%`;
       $('blastProgressText').textContent = `${isDryRun ? '[DRY RUN] ' : ''}Memproses ${i + 1}/${queue.length}: ${target.brandName || target.phone}`;
@@ -551,11 +588,48 @@
 
       const openRes = await sendWaCommand({ action: 'OPEN_CHAT', phone: target.phone });
       if (!openRes.ok) {
-        appendBlastLog(`❌ Gagal buka ${target.brandName}: ${openRes.error || 'Error'}`);
+        appendBlastLog(`❌ Gagal buka ${target.brandName || target.phone}: ${openRes.error || 'Error'}`);
         continue;
       }
 
-      await wait(1400);
+      await wait(900);
+
+      // Strict room verification: ensure #main is on target.phone and check for existing messages
+      const roomState = await sendWaCommand({ action: 'GET_ROOM_STATE', expectedPhone: target.phone });
+      if (!roomState.ok || !roomState.hasMain) {
+        appendBlastLog(`❌ Batal (${target.brandName}): Room chat WA belum terbuka.`);
+        continue;
+      }
+      if (roomState.activePhone && !roomState.matchesExpected) {
+        appendBlastLog(
+          `❌ BATAL AMAN (${target.brandName}): Room aktif (+${roomState.activePhone}) BUKAN target (+${target.phone})!`,
+        );
+        continue;
+      }
+
+      if (roomState.hasMessages) {
+        if (skipAllContacted) {
+          appendBlastLog(
+            `⏭️ Dilewati (room sudah ada ${roomState.totalMessages} chat): ${target.brandName || target.phone}`,
+          );
+          continue;
+        }
+        const roomDecision = await askExistingRoomDecision(target, roomState);
+        if (roomDecision === 'skip') {
+          appendBlastLog(`⏭️ Dilewati user (room sudah ada chat): ${target.brandName || target.phone}`);
+          continue;
+        }
+        if (roomDecision === 'skip_all') {
+          skipAllContacted = true;
+          appendBlastLog(`⏭️ Dilewati semua yang sudah ada chat (${target.brandName || target.phone})`);
+          continue;
+        }
+        if (roomDecision === 'stop') {
+          blastState.stopRequested = true;
+          break;
+        }
+      }
+
       // Safety: ensure any leftover draft in this chat is cleared before inserting new message
       await sendWaCommand({ action: 'CLEAR_COMPOSER' });
       await wait(150);

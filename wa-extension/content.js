@@ -678,15 +678,93 @@
     return candidates[0] || null;
   }
 
+  function getHeaderTitle() {
+    const header = document.querySelector('#main header');
+    if (!header) return '';
+    const el = header.querySelector('span[title], span[dir="auto"]');
+    return (el?.getAttribute('title') || el?.innerText || header.innerText || '').split('\n')[0].trim();
+  }
+
+  function phoneMatches(a, b) {
+    const na = normalizePhone(a);
+    const nb = normalizePhone(b);
+    if (!na || !nb) return false;
+    return na === nb || na.slice(-9) === nb.slice(-9);
+  }
+
+  function getRoomState(expectedPhone = '') {
+    const main = document.querySelector('#main');
+    if (!main) {
+      return {
+        ok: false,
+        hasMain: false,
+        activePhone: '',
+        headerTitle: '',
+        matchesExpected: false,
+        hasMessages: false,
+        totalMessages: 0,
+        inCount: 0,
+        outCount: 0,
+        lastMessageText: '',
+      };
+    }
+
+    const detected = detectActivePhone();
+    const headerTitle = getHeaderTitle();
+    const msgNodes = Array.from(main.querySelectorAll('[data-id*="@c.us"], .message-in, .message-out'));
+    let inCount = 0;
+    let outCount = 0;
+    let lastMessageText = '';
+
+    for (const node of msgNodes) {
+      const dataId = node.getAttribute('data-id') || '';
+      const isOut =
+        dataId.startsWith('true_') ||
+        Boolean(node.closest('.message-out')) ||
+        node.classList.contains('message-out');
+      if (isOut) outCount++;
+      else inCount++;
+
+      const textEl = node.querySelector('.selectable-text, [data-testid="msg-text"]');
+      if (textEl && textEl.innerText.trim()) {
+        lastMessageText = textEl.innerText.trim();
+      }
+    }
+
+    let matchesExpected = true;
+    if (expectedPhone) {
+      if (detected) {
+        matchesExpected = phoneMatches(detected, expectedPhone);
+      } else {
+        const headerDigits = headerTitle.replace(/\D/g, '');
+        matchesExpected = headerDigits.length >= 8 ? phoneMatches(headerDigits, expectedPhone) : false;
+      }
+    }
+
+    return {
+      ok: true,
+      hasMain: true,
+      activePhone: detected,
+      headerTitle,
+      matchesExpected,
+      hasMessages: msgNodes.length > 0,
+      totalMessages: msgNodes.length,
+      inCount,
+      outCount,
+      lastMessageText: lastMessageText.slice(0, 120),
+    };
+  }
+
   /**
-   * Open chat without reloading the WhatsApp Web tab:
-   * 1) Open "New chat" / "Obrolan baru" drawer (if not already open)
-   * 2) Type +{phone} ONLY into the drawer search box (never inside #main!)
-   * 3) Click matching result; fallback to wa/send anchor
+   * Open chat without reloading the WhatsApp Web tab, and strictly verify
+   * that #main actually switched to the target phone number.
    */
   async function openChatByPhone(rawPhone) {
     const phone = normalizePhone(rawPhone);
     if (!phone) return { ok: false, error: 'Nomor tidak valid' };
+
+    const prevPhone = detectActivePhone();
+    const prevHeader = getHeaderTitle();
 
     const isNewChatOpen = Boolean(
       document.querySelector('header [aria-label="Back"], header span[data-icon="back"]') &&
@@ -708,6 +786,7 @@
       }
     }
 
+    let clickedDrawerMatch = false;
     const searchInput = findDrawerSearchInput();
     if (searchInput) {
       searchInput.focus();
@@ -718,7 +797,7 @@
         document.execCommand('delete', false, null);
         document.execCommand('insertText', false, `+${phone}`);
       }
-      await wait(950);
+      await wait(1100);
 
       const results = Array.from(
         document.querySelectorAll(
@@ -733,20 +812,46 @@
           ),
       );
 
-      const matchingResult =
-        results.find((el) => (el.innerText || '').replace(/\D/g, '').includes(phone.slice(-8))) ||
-        results[0];
+      // STRICT match only — NEVER fall back to results[0] to avoid opening the wrong contact!
+      const matchingResult = results.find((el) =>
+        (el.innerText || '').replace(/\D/g, '').includes(phone.slice(-8)),
+      );
 
       if (matchingResult) {
         matchingResult.click();
-        await wait(600);
+        clickedDrawerMatch = true;
+      }
+    }
 
-        // Handle WhatsApp "Percaya bisnis ini? / Trust this business?" modal
-        const dialogBtns = Array.from(
-          document.querySelectorAll(
-            '[role="dialog"] button, [role="dialog"] [role="button"], div[data-animate-modal-popup="true"] button, div[data-animate-modal-popup="true"] [role="button"]',
-          ),
-        );
+    if (!clickedDrawerMatch) {
+      // Fallback: anchor link click (WA Web handles /send?phone= internally)
+      const a = document.createElement('a');
+      a.href = `https://web.whatsapp.com/send?phone=${phone}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    // Poll up to 6 seconds to verify room switched & handle trust/invalid modals
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await wait(500);
+
+      const dialog = document.querySelector('[role="dialog"], div[data-animate-modal-popup="true"]');
+      if (dialog) {
+        const dialogTxt = (dialog.innerText || '').toLowerCase();
+        if (
+          dialogTxt.includes('invalid') ||
+          dialogTxt.includes('tidak valid') ||
+          dialogTxt.includes('not on whatsapp') ||
+          dialogTxt.includes('tidak terdaftar') ||
+          dialogTxt.includes("isn't on whatsapp")
+        ) {
+          const okBtn = dialog.querySelector('button, [role="button"]');
+          if (okBtn) okBtn.click();
+          return { ok: false, error: `Nomor +${phone} tidak terdaftar / tidak valid di WhatsApp` };
+        }
+
+        const dialogBtns = Array.from(dialog.querySelectorAll('button, [role="button"]'));
         const continueBtn = dialogBtns.find((b) =>
           /^(lanjutkan obrolan|continue to chat|continue|lanjutkan)$/i.test((b.innerText || '').trim()),
         );
@@ -754,18 +859,39 @@
           continueBtn.click();
           await wait(500);
         }
+      }
 
-        return { ok: true, phone };
+      const currentPhone = detectActivePhone();
+      const currentHeader = getHeaderTitle();
+      if (currentPhone && phoneMatches(currentPhone, phone)) {
+        return { ok: true, phone, verified: true };
+      }
+
+      // Empty new chat with Verified Business name (no message bubbles yet, header changed from previous)
+      if (
+        !currentPhone &&
+        document.querySelector('#main') &&
+        currentHeader &&
+        currentHeader !== prevHeader &&
+        (!prevPhone || !phoneMatches(prevPhone, phone))
+      ) {
+        return { ok: true, phone, verified: true, byHeaderChange: true };
       }
     }
 
-    // Fallback: anchor link click (WA Web handles /send?phone= internally)
-    const a = document.createElement('a');
-    a.href = `https://web.whatsapp.com/send?phone=${phone}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    return { ok: true, phone, fallback: true };
+    // If still stuck on the previous chat room, ABORT loudly so we never double-send!
+    const finalPhone = detectActivePhone();
+    if (prevPhone && finalPhone && phoneMatches(finalPhone, prevPhone) && !phoneMatches(prevPhone, phone)) {
+      return {
+        ok: false,
+        error: `Chat gagal berpindah ke +${phone} (masih di room +${finalPhone}). Dibatalkan agar tidak kirim 2x!`,
+      };
+    }
+
+    return {
+      ok: false,
+      error: `Room chat +${phone} tidak dapat diverifikasi (kemungkinan nomor tidak terdaftar di WA).`,
+    };
   }
 
   function rememberActiveTitlePhone(phone) {
@@ -805,6 +931,11 @@
 
     if (msg.action === 'GET_ACTIVE_CHAT') {
       sendResponse({ ok: true, phone: activePhone, lookup: activeLookup });
+      return false;
+    }
+
+    if (msg.action === 'GET_ROOM_STATE') {
+      sendResponse(getRoomState(msg.expectedPhone || ''));
       return false;
     }
 
