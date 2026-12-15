@@ -407,27 +407,33 @@
     return new Promise((r) => setTimeout(r, ms));
   }
 
-  async function runBlast() {
+  let dryRunCreatedIds = [];
+
+  async function runBlast(isDryRun = false) {
     if (queue.length === 0) {
       alert('Target blast kosong! Muat antrean dari Mini Excel atau CRM terlebih dahulu.');
       return;
     }
 
-    const mode = $('blastMode').value;
-    if (mode === 'send' && !confirm(`Mulai AUTO-SEND ke ${queue.length} target? Pastikan jeda aman aktif.`)) {
+    const mode = isDryRun ? 'draft' : $('blastMode').value;
+    if (!isDryRun && mode === 'send' && !confirm(`Mulai AUTO-SEND ke ${queue.length} target? Pastikan jeda aman aktif.`)) {
       return;
     }
 
     blastState = { running: true, paused: false, stopRequested: false };
     $('blastStartBtn').disabled = true;
+    $('blastDryRunBtn').disabled = true;
     $('blastPauseBtn').disabled = false;
     $('blastStopBtn').disabled = false;
     $('blastLog').innerHTML = '';
+    if (isDryRun) {
+      appendBlastLog('🧪 MODE DRY RUN AKTIF — Pesan hanya disimulasikan (tidak dikirim ke WA).');
+    }
 
-    const delayMin = Math.max(5, Number($('blastDelayMin').value || 15));
-    const delayMax = Math.max(delayMin, Number($('blastDelayMax').value || 30));
+    const delayMin = isDryRun ? 1 : Math.max(5, Number($('blastDelayMin').value || 15));
+    const delayMax = isDryRun ? 2 : Math.max(delayMin, Number($('blastDelayMax').value || 30));
     const batchSize = Math.max(1, Number($('blastBatchSize').value || 10));
-    const batchDelay = Math.max(5, Number($('blastBatchDelay').value || 60));
+    const batchDelay = isDryRun ? 2 : Math.max(5, Number($('blastBatchDelay').value || 60));
     const autoStatus = $('blastAutoStatus').value;
 
     for (let i = 0; i < queue.length; i++) {
@@ -439,7 +445,7 @@
       const target = queue[i];
       const pct = Math.round(((i + 1) / queue.length) * 100);
       $('blastProgressFill').style.width = `${pct}%`;
-      $('blastProgressText').textContent = `Memproses ${i + 1}/${queue.length}: ${target.brandName || target.phone}`;
+      $('blastProgressText').textContent = `${isDryRun ? '[DRY RUN] ' : ''}Memproses ${i + 1}/${queue.length}: ${target.brandName || target.phone}`;
 
       const openRes = await sendWaCommand({ action: 'OPEN_CHAT', phone: target.phone });
       if (!openRes.ok) {
@@ -447,7 +453,7 @@
         continue;
       }
 
-      await wait(1600);
+      await wait(1400);
       const text = buildMessageForTarget(target);
       const sendRes = await sendWaCommand({
         action: mode === 'send' ? 'SEND_TEXT' : 'INSERT_TEXT',
@@ -455,25 +461,42 @@
       });
 
       if (sendRes.ok) {
-        appendBlastLog(`${mode === 'send' ? '✅ Terkirim' : '📝 Draft'} ke ${target.brandName || target.phone} (+${target.phone})`);
-        if (mode === 'send' && autoStatus) {
-          if (target.id) {
-            await apiFetch('/api/wa-extension/lead-update', 'POST', {
-              leadId: target.id,
-              status: autoStatus,
-              note: 'Auto-update dari Blast WA',
-            });
-          } else if (target.phone) {
+        if (isDryRun) {
+          appendBlastLog(`🧪 [DRY RUN] Draft diisi untuk ${target.brandName || target.phone} (+${target.phone}) — tidak dikirim`);
+          if (autoStatus && target.phone) {
             const upRes = await apiFetch('/api/wa-extension/lead-upsert', 'POST', {
               phone: target.phone,
               brandName: target.brandName || '',
               category: target.category || '',
               status: autoStatus,
-              note: 'Auto-simpan & update dari Blast WA',
+              note: 'Simulasi Dry Run Blast WA',
+              dryRun: true,
             });
-            if (upRes.ok && upRes.data?.lead?.id) {
-              target.id = upRes.data.lead.id;
-              appendBlastLog(`💾 Tersimpan ke Leads (${upRes.data.created ? 'Baru' : 'Update'} -> ${autoStatus})`);
+            if (upRes.ok && upRes.data?.created && upRes.data?.lead?.id) {
+              dryRunCreatedIds.push(upRes.data.lead.id);
+            }
+          }
+        } else {
+          appendBlastLog(`${mode === 'send' ? '✅ Terkirim' : '📝 Draft'} ke ${target.brandName || target.phone} (+${target.phone})`);
+          if (mode === 'send' && autoStatus) {
+            if (target.id) {
+              await apiFetch('/api/wa-extension/lead-update', 'POST', {
+                leadId: target.id,
+                status: autoStatus,
+                note: 'Auto-update dari Blast WA',
+              });
+            } else if (target.phone) {
+              const upRes = await apiFetch('/api/wa-extension/lead-upsert', 'POST', {
+                phone: target.phone,
+                brandName: target.brandName || '',
+                category: target.category || '',
+                status: autoStatus,
+                note: 'Auto-simpan & update dari Blast WA',
+              });
+              if (upRes.ok && upRes.data?.lead?.id) {
+                target.id = upRes.data.lead.id;
+                appendBlastLog(`💾 Tersimpan ke Leads (${upRes.data.created ? 'Baru' : 'Update'} -> ${autoStatus})`);
+              }
             }
           }
         }
@@ -497,9 +520,35 @@
 
     blastState.running = false;
     $('blastStartBtn').disabled = false;
+    $('blastDryRunBtn').disabled = false;
     $('blastPauseBtn').disabled = true;
     $('blastStopBtn').disabled = true;
-    $('blastProgressText').textContent = blastState.stopRequested ? 'Blast dihentikan' : 'Blast selesai!';
+    $('blastProgressText').textContent = blastState.stopRequested
+      ? 'Dihentikan'
+      : isDryRun
+        ? '🧪 Dry Run selesai! Tidak ada pesan yang terkirim.'
+        : 'Blast selesai!';
+  }
+
+  async function cleanupDryRun() {
+    $('blastCleanupDryRunBtn').disabled = true;
+    // Clear active composer draft in WA Web
+    await sendWaCommand({ action: 'INSERT_TEXT', text: '' });
+
+    const res = await apiFetch('/api/wa-extension/dry-run-cleanup', 'POST', {
+      leadIds: dryRunCreatedIds,
+    });
+    dryRunCreatedIds = [];
+    $('blastCleanupDryRunBtn').disabled = false;
+
+    if (res.ok) {
+      $('blastLog').innerHTML = '';
+      appendBlastLog(`🧹 ${res.data?.message || 'Hasil Dry Run berhasil dibersihkan!'}`);
+      $('blastProgressFill').style.width = '0%';
+      $('blastProgressText').textContent = 'Hasil Dry Run sudah dibersihkan.';
+    } else {
+      alert(res.error || 'Gagal menghapus hasil Dry Run');
+    }
   }
 
   // --- Event Listeners ---
@@ -666,7 +715,9 @@
       chrome.storage.local.set({ blastTemplates: templates });
       renderTemplates();
     });
-    $('blastStartBtn').addEventListener('click', runBlast);
+    $('blastStartBtn').addEventListener('click', () => runBlast(false));
+    $('blastDryRunBtn').addEventListener('click', () => runBlast(true));
+    $('blastCleanupDryRunBtn').addEventListener('click', cleanupDryRun);
     $('blastPauseBtn').addEventListener('click', () => {
       blastState.paused = !blastState.paused;
       $('blastPauseBtn').textContent = blastState.paused ? '▶ Lanjut' : '⏸️ Pause';

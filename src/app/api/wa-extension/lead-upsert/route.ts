@@ -25,6 +25,7 @@ export async function POST(request: Request) {
     const inputCategory = typeof body?.category === 'string' ? body.category.trim() : '';
     const inputNote = typeof body?.note === 'string' ? body.note.trim() : '';
     const inputSource = typeof body?.leadSource === 'string' ? body.leadSource.trim() : '';
+    const isDryRun = Boolean(body?.dryRun);
     const rawStatus = typeof body?.status === 'string' ? body.status.trim() : 'Chated';
     const rawInterest = typeof body?.interestLevel === 'string' ? body.interestLevel.trim() : '-';
 
@@ -48,8 +49,32 @@ export async function POST(request: Request) {
     const now = new Date();
     const existing = existingRows[0];
 
-    // Case 1: Lead already exists in `leads` -> update status / notes
+    // Case 1: Lead already exists in `leads` -> update status / notes (unless dryRun)
     if (existing) {
+      if (isDryRun) {
+        await db.insert(leadNotes).values({
+          id: crypto.randomUUID(),
+          leadId: existing.id,
+          text: `[DRY RUN] ${inputNote || `Simulasi Blast WA (target status: ${validStage})`}`,
+          authorId: user.id,
+          authorName: user.name,
+          isLog: true,
+          noteType: 'dry-run',
+        });
+        return waExtJson({
+          success: true,
+          dryRun: true,
+          created: false,
+          promotedFromScraped: false,
+          lead: {
+            id: existing.id,
+            brandName: existing.brandName,
+            status: existing.status,
+            interestLevel: existing.interestLevel,
+          },
+        });
+      }
+
       const statusChanged = validStage !== existing.status;
       const patch: Record<string, unknown> = {
         waLastFollowupAt: now,
@@ -126,7 +151,12 @@ export async function POST(request: Request) {
 
     const finalBrand = inputBrand || scraped?.brandName || `Lead +${phone}`;
     const finalCategory = inputCategory || scraped?.category || 'Uncategorized';
-    const finalSource = inputSource || scraped?.leadSource || 'WA Extension';
+    const finalSource = isDryRun
+      ? 'WA Extension (Dry Run)'
+      : inputSource || scraped?.leadSource || 'WA Extension';
+    const effectiveNote = isDryRun
+      ? `[DRY RUN] ${inputNote || 'Simulasi Blast WA'}`
+      : inputNote;
     const newLeadId = crypto.randomUUID();
 
     await db.transaction(async (tx) => {
@@ -159,7 +189,7 @@ export async function POST(request: Request) {
         byUserName: user.name,
         byUserId: user.id,
         note:
-          inputNote ||
+          effectiveNote ||
           (scraped
             ? 'Ditarik otomatis dari Penampungan via WA Extension'
             : 'Ditambahkan dari WhatsApp Web via WA Extension'),
@@ -169,14 +199,14 @@ export async function POST(request: Request) {
         id: crypto.randomUUID(),
         leadId: newLeadId,
         text:
-          inputNote ||
+          effectiveNote ||
           (scraped
             ? `Lead ditarik dari Penampungan & diset ke ${validStage} (via WA Extension)`
             : `Lead baru ditambahkan dengan status ${validStage} (via WA Extension)`),
         authorId: user.id,
         authorName: user.name,
         isLog: true,
-        noteType: 'wa-extension',
+        noteType: isDryRun ? 'dry-run' : 'wa-extension',
       });
 
       if (scraped) {
