@@ -370,7 +370,7 @@
     });
   }
 
-  function clearComposer() {
+  async function clearComposer() {
     const main = document.querySelector('#main');
     if (!main) return false;
     const footer = main.querySelector('footer');
@@ -378,32 +378,32 @@
     const editor = footer.querySelector('div[contenteditable="true"][role="textbox"], div[contenteditable="true"]');
     if (!editor) return false;
 
-    editor.focus();
-    const sel = window.getSelection();
-    if (sel) {
-      const range = document.createRange();
-      range.selectNodeContents(editor);
-      sel.removeAllRanges();
-      sel.addRange(range);
-    }
-    document.execCommand('selectAll', false, null);
-    document.execCommand('delete', false, null);
-
-    if ((editor.innerText || '').trim().length > 0) {
-      editor.dispatchEvent(
-        new InputEvent('beforeinput', {
-          bubbles: true,
-          cancelable: true,
-          inputType: 'deleteByCut',
-        }),
-      );
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if ((editor.innerText || '').trim().length === 0) break;
+      editor.focus();
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(editor);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      document.execCommand('selectAll', false, null);
+      await wait(45);
       document.execCommand('delete', false, null);
-      editor.dispatchEvent(
-        new InputEvent('input', {
-          bubbles: true,
-          inputType: 'deleteContentBackward',
-        }),
-      );
+      await wait(45);
+
+      if ((editor.innerText || '').trim().length > 0) {
+        editor.dispatchEvent(
+          new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'deleteContentBackward',
+          }),
+        );
+        document.execCommand('delete', false, null);
+        await wait(45);
+      }
     }
     return true;
   }
@@ -412,8 +412,8 @@
    * Inject multi-line text into WA Web Lexical compose box preserving all newlines.
    * Always clears any leftover draft first so old text never gets mixed in.
    */
-  function insertTextIntoComposer(text) {
-    const cleared = clearComposer();
+  async function insertTextIntoComposer(text) {
+    const cleared = await clearComposer();
     if (!text) return cleared;
 
     const main = document.querySelector('#main');
@@ -426,6 +426,7 @@
 
     const normalized = String(text).replace(/\r\n/g, '\n');
     editor.focus();
+    await wait(30);
 
     // 1. Try synthetic paste event (Lexical preserves all newlines & emojis natively)
     try {
@@ -437,6 +438,7 @@
         cancelable: true,
       });
       editor.dispatchEvent(pasteEv);
+      await wait(40);
     } catch {}
 
     // 2. Fallback: insert line by line with insertLineBreak (never plain Enter)
@@ -789,27 +791,26 @@
     }
 
     if (msg.action === 'INSERT_TEXT') {
-      const ok = insertTextIntoComposer(msg.text || '');
-      sendResponse({ ok });
-      return false;
+      insertTextIntoComposer(msg.text || '').then((ok) => sendResponse({ ok }));
+      return true;
     }
 
     if (msg.action === 'CLEAR_COMPOSER') {
-      const ok = clearComposer();
-      sendResponse({ ok });
-      return false;
+      clearComposer().then((ok) => sendResponse({ ok }));
+      return true;
     }
 
     if (msg.action === 'SEND_TEXT') {
-      const inserted = insertTextIntoComposer(msg.text || '');
-      if (!inserted) {
-        sendResponse({ ok: false, error: 'Kolom ketik WA belum siap' });
-        return false;
-      }
-      setTimeout(() => {
-        const sent = clickSendButton();
-        sendResponse({ ok: sent });
-      }, 300);
+      insertTextIntoComposer(msg.text || '').then((inserted) => {
+        if (!inserted) {
+          sendResponse({ ok: false, error: 'Kolom ketik WA belum siap' });
+          return;
+        }
+        setTimeout(() => {
+          const sent = clickSendButton();
+          sendResponse({ ok: sent });
+        }, 300);
+      });
       return true;
     }
 
