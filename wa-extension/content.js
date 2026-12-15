@@ -32,6 +32,7 @@
   ];
 
   const lookupCache = new Map(); // phone -> lookup result
+  const titleToPhoneCache = new Map(); // lowercased WA display title -> normalized phone
   let activePhone = '';
   let activeLookup = null;
   let filterStatus = 'ALL';
@@ -52,8 +53,13 @@
     }
   }
 
-  chrome.storage.local.get(['extUiEnabled'], (data) => {
+  chrome.storage.local.get(['extUiEnabled', 'waTitlePhoneMap'], (data) => {
     uiEnabled = data.extUiEnabled !== false;
+    if (data.waTitlePhoneMap && typeof data.waTitlePhoneMap === 'object') {
+      for (const [k, v] of Object.entries(data.waTitlePhoneMap)) {
+        titleToPhoneCache.set(k, v);
+      }
+    }
     if (!uiEnabled) teardownInPageUi();
   });
 
@@ -568,10 +574,14 @@
       }
     }
     const titleEl = rowEl.querySelector('span[title]');
-    const titleText = titleEl?.getAttribute('title') || '';
+    const titleText = (titleEl?.getAttribute('title') || '').trim();
     const phoneMatch = titleText.match(/(\+?\d[\d\s-]{7,18}\d)/);
     if (phoneMatch && phoneMatch[1]) {
       return normalizePhone(phoneMatch[1]);
+    }
+    if (titleText) {
+      const mapped = titleToPhoneCache.get(titleText.toLowerCase());
+      if (mapped) return mapped;
     }
     return '';
   }
@@ -758,10 +768,23 @@
     return { ok: true, phone, fallback: true };
   }
 
+  function rememberActiveTitlePhone(phone) {
+    if (!phone) return;
+    const headerTitleEl = document.querySelector('#main header span[title], #main header span[dir="auto"]');
+    const title = (headerTitleEl?.getAttribute('title') || headerTitleEl?.innerText || '').trim().toLowerCase();
+    if (title && !/^\+?\d[\d\s-]+$/.test(title) && titleToPhoneCache.get(title) !== phone) {
+      titleToPhoneCache.set(title, phone);
+      const obj = Object.fromEntries(Array.from(titleToPhoneCache.entries()).slice(-300));
+      chrome.storage.local.set({ waTitlePhoneMap: obj }).catch(() => {});
+      applyLeftPaneLabels();
+    }
+  }
+
   function checkActiveChatChange() {
     const detected = detectActivePhone();
     if (detected !== activePhone) {
       activePhone = detected;
+      if (detected) rememberActiveTitlePhone(detected);
       activeLookup = detected ? lookupCache.get(detected) || null : null;
       renderTopBar();
       renderQuickReplies();
