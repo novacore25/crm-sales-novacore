@@ -408,6 +408,7 @@
   }
 
   let dryRunCreatedIds = [];
+  let dryRunTargetPhones = [];
 
   async function runBlast(isDryRun = false) {
     if (queue.length === 0) {
@@ -462,6 +463,9 @@
 
       if (sendRes.ok) {
         if (isDryRun) {
+          if (target.phone && !dryRunTargetPhones.includes(target.phone)) {
+            dryRunTargetPhones.push(target.phone);
+          }
           appendBlastLog(`🧪 [DRY RUN] Draft diisi untuk ${target.brandName || target.phone} (+${target.phone}) — tidak dikirim`);
           if (autoStatus && target.phone) {
             const upRes = await apiFetch('/api/wa-extension/lead-upsert', 'POST', {
@@ -532,13 +536,21 @@
 
   async function cleanupDryRun() {
     $('blastCleanupDryRunBtn').disabled = true;
-    // Clear active composer draft in WA Web
-    await sendWaCommand({ action: 'INSERT_TEXT', text: '' });
+    // Clear active composer draft in WA Web, plus any other chats drafted during dry run
+    await sendWaCommand({ action: 'CLEAR_COMPOSER' });
+    if (dryRunTargetPhones.length > 1) {
+      for (const phone of dryRunTargetPhones) {
+        await sendWaCommand({ action: 'OPEN_CHAT', phone });
+        await wait(900);
+        await sendWaCommand({ action: 'CLEAR_COMPOSER' });
+      }
+    }
 
     const res = await apiFetch('/api/wa-extension/dry-run-cleanup', 'POST', {
       leadIds: dryRunCreatedIds,
     });
     dryRunCreatedIds = [];
+    dryRunTargetPhones = [];
     $('blastCleanupDryRunBtn').disabled = false;
 
     if (res.ok) {

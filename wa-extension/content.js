@@ -337,10 +337,50 @@
     });
   }
 
+  function clearComposer() {
+    const main = document.querySelector('#main');
+    if (!main) return false;
+    const footer = main.querySelector('footer');
+    if (!footer) return false;
+    const editor = footer.querySelector('div[contenteditable="true"][role="textbox"], div[contenteditable="true"]');
+    if (!editor) return false;
+
+    editor.focus();
+    const sel = window.getSelection();
+    if (sel) {
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    document.execCommand('selectAll', false, null);
+    document.execCommand('delete', false, null);
+
+    if ((editor.innerText || '').trim().length > 0) {
+      editor.dispatchEvent(
+        new InputEvent('beforeinput', {
+          bubbles: true,
+          cancelable: true,
+          inputType: 'deleteByCut',
+        }),
+      );
+      document.execCommand('delete', false, null);
+      editor.dispatchEvent(
+        new InputEvent('input', {
+          bubbles: true,
+          inputType: 'deleteContentBackward',
+        }),
+      );
+    }
+    return true;
+  }
+
   /**
    * Inject text into WA Web Lexical compose box using execCommand only (no duplicate InputEvent).
    */
   function insertTextIntoComposer(text) {
+    if (!text) return clearComposer();
+
     const main = document.querySelector('#main');
     if (!main) return false;
     const footer = main.querySelector('footer');
@@ -630,6 +670,12 @@
 
     if (msg.action === 'INSERT_TEXT') {
       const ok = insertTextIntoComposer(msg.text || '');
+      sendResponse({ ok });
+      return false;
+    }
+
+    if (msg.action === 'CLEAR_COMPOSER') {
+      const ok = clearComposer();
       sendResponse({ ok });
       return false;
     }
