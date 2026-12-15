@@ -539,6 +539,8 @@
     const autoStatus = $('blastAutoStatus').value;
     let skipAllContacted = false;
     const seenPhones = new Set();
+    const sentStore = await chrome.storage.local.get(['waSentHistory']);
+    const waSentHistory = sentStore.waSentHistory && typeof sentStore.waSentHistory === 'object' ? sentStore.waSentHistory : {};
 
     for (let i = 0; i < queue.length; i++) {
       while (blastState.paused && !blastState.stopRequested) {
@@ -556,16 +558,26 @@
       $('blastProgressFill').style.width = `${pct}%`;
       $('blastProgressText').textContent = `${isDryRun ? '[DRY RUN] ' : ''}Memproses ${i + 1}/${queue.length}: ${target.brandName || target.phone}`;
 
-      // Check CRM status first (fast skip if user already selected "Lewati Semua")
+      // Check CRM status & local sent history first
       let existingLead = null;
       let alreadyContacted = false;
       if (target.phone) {
         const checkRes = await apiFetch('/api/wa-extension/lookup', 'POST', { phones: [target.phone] });
         existingLead = checkRes.ok ? checkRes.data?.results?.[target.phone]?.lead : null;
+        const localSent = waSentHistory[target.phone];
         alreadyContacted = Boolean(
-          existingLead &&
-            (existingLead.status !== 'Leads' || existingLead.waLastFollowupAt || existingLead.dateChated),
+          (existingLead &&
+            (existingLead.status !== 'Leads' || existingLead.waLastFollowupAt || existingLead.dateChated)) ||
+            localSent,
         );
+        if (!existingLead && localSent) {
+          existingLead = {
+            brandName: localSent.brandName || target.brandName || target.phone,
+            status: 'Pernah Terkirim (Lokal)',
+            waLastFollowupBy: meta.user?.name || 'Browser Ini',
+            waLastFollowupAt: localSent.sentAt,
+          };
+        }
         if (alreadyContacted && skipAllContacted) {
           appendBlastLog(`⏭️ Dilewati (pernah dihubungi): ${existingLead.brandName} [${existingLead.status}]`);
           continue;
@@ -594,6 +606,7 @@
         continue;
       }
 
+      let userConfirmedExisting = false;
       if (alreadyContacted) {
         const decision = await askRecontactDecision(existingLead, target.phone);
         if (decision === 'skip') {
@@ -609,6 +622,7 @@
           blastState.stopRequested = true;
           break;
         }
+        userConfirmedExisting = true;
       } else if (roomState.hasMessages) {
         if (skipAllContacted) {
           appendBlastLog(
@@ -630,6 +644,7 @@
           blastState.stopRequested = true;
           break;
         }
+        userConfirmedExisting = true;
       }
 
       // Safety: ensure any leftover draft in this chat is cleared before inserting new message
@@ -640,9 +655,19 @@
       const sendRes = await sendWaCommand({
         action: mode === 'send' ? 'SEND_TEXT' : 'INSERT_TEXT',
         text,
+        expectedPhone: target.phone,
+        allowExistingChat: userConfirmedExisting,
       });
 
       if (sendRes.ok) {
+        if (!isDryRun && mode === 'send' && target.phone) {
+          waSentHistory[target.phone] = {
+            brandName: target.brandName || '',
+            sentAt: new Date().toISOString(),
+          };
+          const trimmedEntries = Object.entries(waSentHistory).slice(-1000);
+          chrome.storage.local.set({ waSentHistory: Object.fromEntries(trimmedEntries) }).catch(() => {});
+        }
         if (isDryRun) {
           if (target.phone && !dryRunTargetPhones.includes(target.phone)) {
             dryRunTargetPhones.push(target.phone);
@@ -688,7 +713,7 @@
           }
         }
       } else {
-        appendBlastLog(`⚠️ Gagal tulis pesan ke ${target.brandName}`);
+        appendBlastLog(`⚠️ Batal/Gagal kirim ke ${target.brandName || target.phone}: ${sendRes.error || 'Error'}`);
       }
 
       if (i < queue.length - 1 && !blastState.stopRequested) {

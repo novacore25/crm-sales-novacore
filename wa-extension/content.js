@@ -955,16 +955,68 @@
     }
 
     if (msg.action === 'SEND_TEXT') {
-      insertTextIntoComposer(msg.text || '').then((inserted) => {
+      (async () => {
+        const expectedPhone = msg.expectedPhone || '';
+        const allowExisting = Boolean(msg.allowExistingChat);
+
+        // Pre-insert room verification
+        const preState = getRoomState(expectedPhone);
+        if (!preState.ok || !preState.hasMain) {
+          sendResponse({ ok: false, error: 'Room chat WA belum terbuka' });
+          return;
+        }
+        if (expectedPhone && preState.activePhone && !preState.matchesExpected) {
+          sendResponse({ ok: false, error: `Room aktif (+${preState.activePhone}) tidak cocok dengan +${expectedPhone}` });
+          return;
+        }
+        if (!allowExisting && preState.hasMessages) {
+          sendResponse({ ok: false, error: 'Room sudah berisi chat — dibatalkan agar tidak kirim 2x!' });
+          return;
+        }
+
+        const inserted = await insertTextIntoComposer(msg.text || '');
         if (!inserted) {
           sendResponse({ ok: false, error: 'Kolom ketik WA belum siap' });
           return;
         }
-        setTimeout(() => {
-          const sent = clickSendButton();
-          sendResponse({ ok: sent });
-        }, 300);
-      });
+
+        await wait(320);
+
+        // Final re-check milliseconds before clicking Send
+        const finalState = getRoomState(expectedPhone);
+        if (expectedPhone && finalState.activePhone && !finalState.matchesExpected) {
+          await clearComposer();
+          sendResponse({ ok: false, error: 'Room berpindah sesaat sebelum kirim — dibatalkan!' });
+          return;
+        }
+        if (!allowExisting && finalState.hasMessages) {
+          await clearComposer();
+          sendResponse({ ok: false, error: 'Terdeteksi chat di room sesaat sebelum kirim — dibatalkan!' });
+          return;
+        }
+
+        const editor = document.querySelector('#main footer div[contenteditable="true"][role="textbox"], #main footer div[contenteditable="true"]');
+        const actualText = (editor?.innerText || '').trim();
+        if (!actualText) {
+          sendResponse({ ok: false, error: 'Kotak pesan kosong setelah diisi — dibatalkan!' });
+          return;
+        }
+
+        const expectedStr = String(msg.text || '').trim();
+        if (actualText.length >= 60 && expectedStr.length >= 30) {
+          const sig = expectedStr.slice(0, 30);
+          const firstIdx = actualText.indexOf(sig);
+          const secondIdx = firstIdx !== -1 ? actualText.indexOf(sig, firstIdx + 30) : -1;
+          if (secondIdx !== -1 && expectedStr.indexOf(sig, 30) === -1) {
+            await clearComposer();
+            sendResponse({ ok: false, error: 'Terdeteksi teks ganda di kotak ketik — dibatalkan!' });
+            return;
+          }
+        }
+
+        const sent = clickSendButton();
+        sendResponse({ ok: sent, error: sent ? null : 'Tombol Send tidak ditemukan' });
+      })();
       return true;
     }
 
