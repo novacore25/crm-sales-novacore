@@ -556,36 +556,23 @@
       $('blastProgressFill').style.width = `${pct}%`;
       $('blastProgressText').textContent = `${isDryRun ? '[DRY RUN] ' : ''}Memproses ${i + 1}/${queue.length}: ${target.brandName || target.phone}`;
 
-      // Check if this number was previously contacted in CRM
+      // Check CRM status first (fast skip if user already selected "Lewati Semua")
+      let existingLead = null;
+      let alreadyContacted = false;
       if (target.phone) {
         const checkRes = await apiFetch('/api/wa-extension/lookup', 'POST', { phones: [target.phone] });
-        const existingLead = checkRes.ok ? checkRes.data?.results?.[target.phone]?.lead : null;
-        const alreadyContacted =
+        existingLead = checkRes.ok ? checkRes.data?.results?.[target.phone]?.lead : null;
+        alreadyContacted = Boolean(
           existingLead &&
-          (existingLead.status !== 'Leads' || existingLead.waLastFollowupAt || existingLead.dateChated);
-
-        if (alreadyContacted) {
-          if (skipAllContacted) {
-            appendBlastLog(`⏭️ Dilewati (pernah dihubungi): ${existingLead.brandName} [${existingLead.status}]`);
-            continue;
-          }
-          const decision = await askRecontactDecision(existingLead, target.phone);
-          if (decision === 'skip') {
-            appendBlastLog(`⏭️ Dilewati user: ${existingLead.brandName} [${existingLead.status}]`);
-            continue;
-          }
-          if (decision === 'skip_all') {
-            skipAllContacted = true;
-            appendBlastLog(`⏭️ Dilewati semua yg sudah pernah dihubungi (${existingLead.brandName})`);
-            continue;
-          }
-          if (decision === 'stop') {
-            blastState.stopRequested = true;
-            break;
-          }
+            (existingLead.status !== 'Leads' || existingLead.waLastFollowupAt || existingLead.dateChated),
+        );
+        if (alreadyContacted && skipAllContacted) {
+          appendBlastLog(`⏭️ Dilewati (pernah dihubungi): ${existingLead.brandName} [${existingLead.status}]`);
+          continue;
         }
       }
 
+      // Open the target's WA chat room FIRST so user can inspect it manually if a popup appears
       const openRes = await sendWaCommand({ action: 'OPEN_CHAT', phone: target.phone });
       if (!openRes.ok) {
         appendBlastLog(`❌ Gagal buka ${target.brandName || target.phone}: ${openRes.error || 'Error'}`);
@@ -607,7 +594,22 @@
         continue;
       }
 
-      if (roomState.hasMessages) {
+      if (alreadyContacted) {
+        const decision = await askRecontactDecision(existingLead, target.phone);
+        if (decision === 'skip') {
+          appendBlastLog(`⏭️ Dilewati user: ${existingLead.brandName} [${existingLead.status}]`);
+          continue;
+        }
+        if (decision === 'skip_all') {
+          skipAllContacted = true;
+          appendBlastLog(`⏭️ Dilewati semua yg sudah pernah dihubungi (${existingLead.brandName})`);
+          continue;
+        }
+        if (decision === 'stop') {
+          blastState.stopRequested = true;
+          break;
+        }
+      } else if (roomState.hasMessages) {
         if (skipAllContacted) {
           appendBlastLog(
             `⏭️ Dilewati (room sudah ada ${roomState.totalMessages} chat): ${target.brandName || target.phone}`,
