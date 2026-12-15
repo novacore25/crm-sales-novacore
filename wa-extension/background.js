@@ -18,14 +18,12 @@ async function getConfig() {
 
 async function apiFetch({ path, method = 'GET', body = null }) {
   const { serverUrl, picToken } = await getConfig();
-  if (!picToken) {
-    return { ok: false, status: 401, error: 'Token PIC belum diisi di Pengaturan Side Panel.' };
-  }
 
   const url = `${serverUrl}${path.startsWith('/') ? path : `/${path}`}`;
-  const headers = {
-    Authorization: `Bearer ${picToken}`,
-  };
+  const headers = {};
+  if (picToken) {
+    headers.Authorization = `Bearer ${picToken}`;
+  }
   if (body !== null) {
     headers['Content-Type'] = 'application/json';
   }
@@ -34,6 +32,7 @@ async function apiFetch({ path, method = 'GET', body = null }) {
     const res = await fetch(url, {
       method,
       headers,
+      credentials: 'include',
       body: body !== null ? JSON.stringify(body) : undefined,
     });
     const json = await res.json().catch(() => ({}));
@@ -41,7 +40,13 @@ async function apiFetch({ path, method = 'GET', body = null }) {
       ok: res.ok,
       status: res.status,
       data: json,
-      error: json?.error || (res.ok ? null : `HTTP ${res.status}`),
+      error:
+        json?.error ||
+        (res.status === 401
+          ? 'Belum login di sales.tntkreatif.com (atau Token PIC belum diisi).'
+          : res.ok
+            ? null
+            : `HTTP ${res.status}`),
     };
   } catch (err) {
     return {
