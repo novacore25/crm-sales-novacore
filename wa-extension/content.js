@@ -211,32 +211,68 @@
     const lead = activeLookup?.lead;
     const scraped = activeLookup?.scrapedLead;
 
-    if (!lead && !scraped) {
-      bar.innerHTML = `
-        <div class="cd-row">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span class="cd-brand">+${activePhone}</span>
-            <span class="cd-pill cd-status-leads">Belum di CRM</span>
-          </div>
-          <button id="cd-sync-btn" class="cd-btn-secondary">Sync Chat</button>
-        </div>
-      `;
-      bar.querySelector('#cd-sync-btn')?.addEventListener('click', () => syncCurrentChatMessages(false));
-      return;
-    }
+    if (!lead) {
+      const preBrand = scraped?.brandName || '';
+      const preCategory = scraped?.category || '';
+      const badgeHtml = scraped
+        ? `<span class="cd-pill cd-status-hold">Penampungan (${scraped.status})</span>`
+        : `<span class="cd-pill cd-status-leads">Belum di CRM</span>`;
 
-    if (!lead && scraped) {
       bar.innerHTML = `
         <div class="cd-row">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span class="cd-brand">${scraped.brandName}</span>
-            <span class="cd-pill cd-status-hold">Penampungan (${scraped.status})</span>
-            ${scraped.category ? `<span style="color:#64748b;">${scraped.category}</span>` : ''}
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="cd-brand">${scraped ? scraped.brandName : `+${activePhone}`}</span>
+            ${badgeHtml}
+            ${scraped && scraped.category ? `<span style="color:#64748b;">• ${scraped.category}</span>` : ''}
           </div>
           <button id="cd-sync-btn" class="cd-btn-secondary">Sync Chat</button>
         </div>
+        <div class="cd-row">
+          <div style="display:flex;align-items:center;gap:6px;flex:1;flex-wrap:wrap;">
+            <input id="cd-new-brand" type="text" value="${preBrand.replace(/"/g, '&quot;')}" placeholder="Nama Brand..." style="min-width:130px;flex:1;" />
+            <input id="cd-new-category" type="text" value="${preCategory.replace(/"/g, '&quot;')}" placeholder="Kategori (mis. Beauty)" style="min-width:120px;" />
+            <select id="cd-new-status">
+              ${FUNNEL_STATUSES.map((s) => `<option value="${s}" ${s === 'Chated' ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+            <input id="cd-new-note" type="text" placeholder="Catatan..." style="min-width:110px;flex:1;" />
+            <button id="cd-new-save" class="cd-btn-primary">+ Simpan ke Leads</button>
+          </div>
+        </div>
       `;
+
       bar.querySelector('#cd-sync-btn')?.addEventListener('click', () => syncCurrentChatMessages(false));
+      bar.querySelector('#cd-new-save')?.addEventListener('click', async () => {
+        const btn = bar.querySelector('#cd-new-save');
+        const brandName = (bar.querySelector('#cd-new-brand')?.value || '').trim();
+        if (!brandName) {
+          alert('Isi Nama Brand terlebih dahulu sebelum menyimpan ke Leads.');
+          return;
+        }
+        const category = (bar.querySelector('#cd-new-category')?.value || '').trim();
+        const status = bar.querySelector('#cd-new-status')?.value || 'Chated';
+        const note = (bar.querySelector('#cd-new-note')?.value || '').trim();
+
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Menyimpan...';
+        }
+
+        const res = await apiFetch('/api/wa-extension/lead-upsert', 'POST', {
+          phone: activePhone,
+          brandName,
+          category,
+          status,
+          note,
+        });
+
+        if (res.ok) {
+          await refreshActiveLookup(activePhone, true);
+          await syncCurrentChatMessages(true);
+        } else if (btn) {
+          btn.disabled = false;
+          btn.textContent = res.error || 'Gagal';
+        }
+      });
       return;
     }
 

@@ -455,13 +455,27 @@
       });
 
       if (sendRes.ok) {
-        appendBlastLog(`${mode === 'send' ? '✅ Terkirim' : '📝 Draft'} ke ${target.brandName} (+${target.phone})`);
-        if (mode === 'send' && autoStatus && target.id) {
-          await apiFetch('/api/wa-extension/lead-update', 'POST', {
-            leadId: target.id,
-            status: autoStatus,
-            note: 'Auto-update dari Blast WA',
-          });
+        appendBlastLog(`${mode === 'send' ? '✅ Terkirim' : '📝 Draft'} ke ${target.brandName || target.phone} (+${target.phone})`);
+        if (mode === 'send' && autoStatus) {
+          if (target.id) {
+            await apiFetch('/api/wa-extension/lead-update', 'POST', {
+              leadId: target.id,
+              status: autoStatus,
+              note: 'Auto-update dari Blast WA',
+            });
+          } else if (target.phone) {
+            const upRes = await apiFetch('/api/wa-extension/lead-upsert', 'POST', {
+              phone: target.phone,
+              brandName: target.brandName || '',
+              category: target.category || '',
+              status: autoStatus,
+              note: 'Auto-simpan & update dari Blast WA',
+            });
+            if (upRes.ok && upRes.data?.lead?.id) {
+              target.id = upRes.data.lead.id;
+              appendBlastLog(`💾 Tersimpan ke Leads (${upRes.data.created ? 'Baru' : 'Update'} -> ${autoStatus})`);
+            }
+          }
         }
       } else {
         appendBlastLog(`⚠️ Gagal tulis pesan ke ${target.brandName}`);
@@ -604,17 +618,34 @@
 
     // Save Lead
     async function saveCurrentLead(advanceNext = false) {
-      const leadId = activeLeadData?.lead?.id || queue[queueIdx]?.id;
-      if (!leadId) {
-        alert('Lead ini belum terdaftar di database CRM utama.');
+      const currentItem = queue[queueIdx];
+      const leadId = activeLeadData?.lead?.id || currentItem?.id;
+      let res;
+
+      if (leadId) {
+        res = await apiFetch('/api/wa-extension/lead-update', 'POST', {
+          leadId,
+          status: $('editStatusSelect').value,
+          interestLevel: $('editInterestSelect').value,
+          note: $('editNoteInput').value.trim(),
+        });
+      } else if (currentItem?.phone) {
+        res = await apiFetch('/api/wa-extension/lead-upsert', 'POST', {
+          phone: currentItem.phone,
+          brandName: currentItem.brandName || '',
+          category: currentItem.category || '',
+          status: $('editStatusSelect').value,
+          interestLevel: $('editInterestSelect').value,
+          note: $('editNoteInput').value.trim(),
+        });
+        if (res.ok && res.data?.lead?.id) {
+          currentItem.id = res.data.lead.id;
+        }
+      } else {
+        alert('Pilih atau muat target lead terlebih dahulu.');
         return;
       }
-      const res = await apiFetch('/api/wa-extension/lead-update', 'POST', {
-        leadId,
-        status: $('editStatusSelect').value,
-        interestLevel: $('editInterestSelect').value,
-        note: $('editNoteInput').value.trim(),
-      });
+
       if (!res.ok) {
         alert(res.error || 'Gagal menyimpan');
         return;
