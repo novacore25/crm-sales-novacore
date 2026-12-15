@@ -3,6 +3,23 @@
 (() => {
   let isScraping = false;
   let isStopped = false;
+  let uiEnabled = true;
+
+  chrome.storage.local.get(['extUiEnabled'], (data) => {
+    uiEnabled = data.extUiEnabled !== false;
+    if (!uiEnabled) document.getElementById('coredesk-tt-launcher')?.remove();
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.extUiEnabled) {
+      uiEnabled = changes.extUiEnabled.newValue !== false;
+      if (!uiEnabled) {
+        document.getElementById('coredesk-tt-launcher')?.remove();
+      } else if (document.querySelector('[data-tid="m4b_cascader"], .arco-cascader, .rounded-4')) {
+        ensureLauncherButton();
+      }
+    }
+  });
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -389,6 +406,7 @@
 
   // Inject subtle floating quick-launch button on TikTok Shop pages
   function ensureLauncherButton() {
+    if (!uiEnabled) return;
     if (document.getElementById('coredesk-tt-launcher')) return;
     const btn = document.createElement('button');
     btn.id = 'coredesk-tt-launcher';

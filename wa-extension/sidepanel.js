@@ -64,8 +64,18 @@
   }
 
   // --- Settings & Connection ---
+  function renderUiToggle(enabled) {
+    const btn = $('toggleUiBtn');
+    if (!btn) return;
+    btn.textContent = enabled ? 'UI: ON' : 'UI: OFF';
+    btn.classList.toggle('on', enabled);
+    btn.classList.toggle('off', !enabled);
+  }
+
   async function loadSettings() {
-    const data = await chrome.storage.local.get(['serverUrl', 'picToken', 'blastTemplates', 'customVars']);
+    const data = await chrome.storage.local.get(['serverUrl', 'picToken', 'blastTemplates', 'customVars', 'extUiEnabled']);
+    const uiEnabled = data.extUiEnabled !== false;
+    renderUiToggle(uiEnabled);
     $('serverUrlInput').value = data.serverUrl || DEFAULT_SERVER_URL;
     $('picTokenInput').value = data.picToken || '';
     if (Array.isArray(data.blastTemplates) && data.blastTemplates.length > 0) {
@@ -575,6 +585,13 @@
 
     $('toggleSettingsBtn').addEventListener('click', () => {
       $('settingsPanel').classList.toggle('hidden');
+    });
+
+    $('toggleUiBtn').addEventListener('click', async () => {
+      const data = await chrome.storage.local.get(['extUiEnabled']);
+      const next = data.extUiEnabled === false;
+      await chrome.storage.local.set({ extUiEnabled: next });
+      renderUiToggle(next);
     });
 
     $('saveSettingsBtn').addEventListener('click', async () => {

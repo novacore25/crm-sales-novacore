@@ -37,6 +37,38 @@
   let filterStatus = 'ALL';
   let filterFocusOnly = false;
   let scanTimer = null;
+  let uiEnabled = true;
+
+  function teardownInPageUi() {
+    document.getElementById('coredesk-top-bar')?.remove();
+    document.getElementById('coredesk-quick-replies')?.remove();
+    document.getElementById('coredesk-pane-filter')?.remove();
+    document.querySelectorAll('.cd-chat-alias, .cd-chat-status-pill').forEach((el) => el.remove());
+    const paneSide = document.querySelector('#pane-side');
+    if (paneSide) {
+      paneSide.querySelectorAll('[role="listitem"], [role="row"]').forEach((row) => {
+        row.style.display = '';
+      });
+    }
+  }
+
+  chrome.storage.local.get(['extUiEnabled'], (data) => {
+    uiEnabled = data.extUiEnabled !== false;
+    if (!uiEnabled) teardownInPageUi();
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.extUiEnabled) {
+      uiEnabled = changes.extUiEnabled.newValue !== false;
+      if (!uiEnabled) {
+        teardownInPageUi();
+      } else {
+        renderTopBar();
+        renderQuickReplies();
+        scanLeftPane();
+      }
+    }
+  });
 
   function normalizePhone(raw) {
     if (!raw) return '';
@@ -186,6 +218,7 @@
   }
 
   function renderTopBar() {
+    if (!uiEnabled) return;
     const main = document.querySelector('#main');
     if (!main) return;
     const header = main.querySelector('header');
@@ -412,6 +445,7 @@
   }
 
   function renderQuickReplies() {
+    if (!uiEnabled) return;
     const main = document.querySelector('#main');
     if (!main) return;
     const footer = main.querySelector('footer');
@@ -517,6 +551,7 @@
   }
 
   async function scanLeftPane() {
+    if (!uiEnabled) return;
     ensurePaneFilterBar();
     const paneSide = document.querySelector('#pane-side');
     if (!paneSide) return;
