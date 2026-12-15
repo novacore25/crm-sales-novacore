@@ -52,15 +52,15 @@ async function apiFetch({ path, method = 'GET', body = null }) {
   }
 }
 
-async function findWhatsAppTab() {
-  const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+async function findTabByUrls(urls) {
+  const tabs = await chrome.tabs.query({ url: urls });
   if (!tabs || tabs.length === 0) return null;
   const active = tabs.find((t) => t.active);
   return active || tabs[0];
 }
 
 async function sendToWhatsAppTab(message) {
-  const tab = await findWhatsAppTab();
+  const tab = await findTabByUrls(['https://web.whatsapp.com/*']);
   if (!tab?.id) {
     return { ok: false, error: 'Tab web.whatsapp.com belum dibuka.' };
   }
@@ -69,6 +69,23 @@ async function sendToWhatsAppTab(message) {
     return res ?? { ok: true };
   } catch (err) {
     return { ok: false, error: err?.message || 'Gagal berkomunikasi dengan tab WhatsApp Web. Coba refresh tab WA.' };
+  }
+}
+
+async function sendToTikTokTab(message) {
+  const tab = await findTabByUrls([
+    'https://*.tiktok.com/*',
+    'https://*.tokopedia.com/*',
+    'https://*.tiktokglobalshop.com/*',
+  ]);
+  if (!tab?.id) {
+    return { ok: false, error: 'Tab TikTok Shop belum dibuka.' };
+  }
+  try {
+    const res = await chrome.tabs.sendMessage(tab.id, message);
+    return res ?? { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Gagal berkomunikasi dengan tab TikTok Shop. Coba refresh tab TikTok Shop.' };
   }
 }
 
@@ -85,8 +102,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === 'ACTIVE_CHAT_CHANGED' || message.type === 'CHAT_SYNCED') {
-    // Broadcast to side panel if open
+  if (message.type === 'TIKTOK_TAB_COMMAND') {
+    sendToTikTokTab(message.payload || {}).then(sendResponse);
+    return true;
+  }
+
+  if (
+    message.type === 'ACTIVE_CHAT_CHANGED' ||
+    message.type === 'CHAT_SYNCED' ||
+    message.type === 'SCRAPE_PROGRESS' ||
+    message.type === 'SCRAPE_DONE'
+  ) {
     chrome.runtime.sendMessage(message).catch(() => {});
     return false;
   }

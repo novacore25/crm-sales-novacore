@@ -39,8 +39,9 @@
 
     <!-- Main Tabs -->
     <nav class="tabs">
-      <button class="tab-btn active" data-tab="queue">📋 Antrean &amp; Lead</button>
+      <button class="tab-btn active" data-tab="queue">📋 Antrean</button>
       <button class="tab-btn" data-tab="blast">🚀 Blast WA</button>
+      <button class="tab-btn" data-tab="scraper">🛒 Scraper</button>
     </nav>
 
     <!-- TAB 1: ANTREAN & LEAD -->
@@ -268,6 +269,37 @@
           <div id="blastProgressText" class="hint" style="margin-top:4px;">Siap dijalankan</div>
         </div>
         <div id="blastLog" class="blast-log"></div>
+      </section>
+    </main>
+
+    <!-- TAB 3: TIKTOK SHOP SCRAPER -->
+    <main id="tab-scraper" class="tab-content hidden">
+      <section class="card">
+        <div class="section-title">TikTok Shop Lead Scraper</div>
+        <p class="hint">
+          Buka halaman katalog / affiliate TikTok Shop, pilih filter <strong>Kategori</strong> terlebih dahulu, lalu jalankan scraper langsung tanpa popup bookmarklet!
+        </p>
+        <label class="field">
+          <span>Target Jumlah Leads</span>
+          <input type="number" id="scrapeTargetCount" value="50" min="1" max="500" />
+        </label>
+        <div class="row-actions" style="margin-top:8px;">
+          <button id="scrapeStartBtn" class="btn btn-primary">▶ Mulai Scrape</button>
+          <button id="scrapeStopBtn" class="btn btn-danger" disabled>⏹️ Stop &amp; Simpan</button>
+        </div>
+        <div id="scrapeStatusText" class="msg-line" style="margin-top:8px;font-weight:700;color:#334155;">
+          Siap digunakan di tab TikTok Shop.
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="nav-header">
+          <div class="section-title">Hasil Terakhir</div>
+          <button id="loadScrapedToBlastBtn" class="btn btn-emerald" disabled>📥 Muat ke Antrean/Blast</button>
+        </div>
+        <div id="scrapeResultLog" class="blast-log">
+          <div class="empty-state">Belum ada hasil scraping pada sesi ini.</div>
+        </div>
       </section>
     </main>
   </div>

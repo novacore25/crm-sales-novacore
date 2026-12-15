@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "CoreDesk Sales WA Extension",
-  "version": "1.0.0",
-  "description": "CRM Sales TNT & HYPE integration for WhatsApp Web: follow-up, funnel tagging, notes, chat sync, and WA blast.",
+  "version": "1.1.0",
+  "description": "CRM Sales TNT & HYPE integration for WhatsApp Web & TikTok Shop Scraper: follow-up, funnel tagging, notes, chat sync, WA blast, and lead scraping.",
   "permissions": [
     "sidePanel",
     "storage",
@@ -11,6 +11,9 @@
   ],
   "host_permissions": [
     "https://web.whatsapp.com/*",
+    "https://*.tiktok.com/*",
+    "https://*.tokopedia.com/*",
+    "https://*.tiktokglobalshop.com/*",
     "https://sales.tntkreatif.com/*",
     "http://localhost:3000/*"
   ],
@@ -21,7 +24,7 @@
     "default_path": "sidepanel.html"
   },
   "action": {
-    "default_title": "Buka CoreDesk WA Panel",
+    "default_title": "Buka CoreDesk WA & Scraper Panel",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
@@ -38,6 +41,15 @@
       "matches": ["https://web.whatsapp.com/*"],
       "js": ["content.js"],
       "css": ["content.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.tiktok.com/*",
+        "https://*.tokopedia.com/*",
+        "https://*.tiktokglobalshop.com/*"
+      ],
+      "js": ["tiktok-scraper.js"],
       "run_at": "document_idle"
     }
   ]

@@ -643,6 +643,85 @@
     $('blastStopBtn').addEventListener('click', () => {
       blastState.stopRequested = true;
     });
+
+    // TikTok Shop Scraper Controls
+    let lastScrapedItems = [];
+
+    function sendTikTokCommand(payload) {
+      return new Promise((resolve) => {
+        chrome.runtime.sendMessage({ type: 'TIKTOK_TAB_COMMAND', payload }, (res) =>
+          resolve(res || { ok: false, error: 'Tab TikTok Shop tidak ditemukan' }),
+        );
+      });
+    }
+
+    $('scrapeStartBtn').addEventListener('click', async () => {
+      const targetCount = Math.max(1, Number($('scrapeTargetCount').value || 50));
+      $('scrapeStartBtn').disabled = true;
+      $('scrapeStopBtn').disabled = false;
+      $('scrapeStatusText').textContent = 'Menghubungi tab TikTok Shop...';
+      $('scrapeStatusText').style.color = '#4f46e5';
+
+      const res = await sendTikTokCommand({ action: 'START_SCRAPE', targetCount });
+      if (!res.ok) {
+        $('scrapeStartBtn').disabled = false;
+        $('scrapeStopBtn').disabled = true;
+        $('scrapeStatusText').textContent = res.error || 'Gagal memulai scraper';
+        $('scrapeStatusText').style.color = '#e11d48';
+      }
+    });
+
+    $('scrapeStopBtn').addEventListener('click', async () => {
+      $('scrapeStopBtn').disabled = true;
+      $('scrapeStatusText').textContent = 'Menghentikan & menyimpan...';
+      await sendTikTokCommand({ action: 'STOP_SCRAPE' });
+    });
+
+    $('loadScrapedToBlastBtn').addEventListener('click', () => {
+      const valid = lastScrapedItems
+        .map((it) => ({
+          brandName: it.brand || '',
+          phone: normalizePhone(it.phone),
+          category: it.category || '',
+        }))
+        .filter((it) => it.phone.length >= 8);
+
+      if (valid.length === 0) {
+        alert('Tidak ada nomor WhatsApp valid dari hasil scraping terakhir.');
+        return;
+      }
+
+      excelRows = valid.map((v) => ({ brand: v.brandName, phone: v.phone }));
+      renderMiniExcel();
+      setQueue(valid);
+      alert(`${valid.length} brand berhasil dimuat ke Antrean & Blast WA!`);
+    });
+
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg?.type === 'SCRAPE_PROGRESS' && msg.payload) {
+        $('scrapeStatusText').textContent = msg.payload.status || 'Scraping...';
+        $('scrapeStatusText').style.color = '#4f46e5';
+      }
+      if (msg?.type === 'SCRAPE_DONE' && msg.payload) {
+        $('scrapeStartBtn').disabled = false;
+        $('scrapeStopBtn').disabled = true;
+        const items = msg.payload.items || [];
+        lastScrapedItems = items;
+        $('scrapeStatusText').textContent =
+          `Selesai! ${msg.payload.inserted || 0} baru tersimpan (${msg.payload.skipped || 0} duplikat dilewati).`;
+        $('scrapeStatusText').style.color = '#059669';
+        $('loadScrapedToBlastBtn').disabled = items.filter((i) => i.phone).length === 0;
+        $('scrapeResultLog').innerHTML =
+          items.length === 0
+            ? '<div class="empty-state">Tidak ada data baru.</div>'
+            : items
+                .map(
+                  (it, i) =>
+                    `<div>${i + 1}. <strong>${escapeHtml(it.brand)}</strong> (${escapeHtml(it.phone || it.email)})</div>`,
+                )
+                .join('');
+      }
+    });
   });
 
   // Listen for active chat switches in WhatsApp Web

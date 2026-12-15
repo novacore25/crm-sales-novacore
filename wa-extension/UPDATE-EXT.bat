@@ -13,7 +13,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$dir = (Get-Location).Path;" ^
   "$iconsDir = Join-Path $dir 'icons';" ^
   "if (-not (Test-Path $iconsDir)) { New-Item -ItemType Directory -Path $iconsDir | Out-Null };" ^
-  "$files = @('manifest.json','background.js','content.js','content.css','sidepanel.html','sidepanel.css','sidepanel.js','icons/icon16.png','icons/icon48.png','icons/icon128.png','UPDATE-EXT.bat');" ^
+  "$files = @('manifest.json','background.js','content.js','content.css','tiktok-scraper.js','sidepanel.html','sidepanel.css','sidepanel.js','icons/icon16.png','icons/icon48.png','icons/icon128.png','UPDATE-EXT.bat');" ^
   "foreach ($f in $files) {" ^
   "  $url = \"$baseUrl/$f?t=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())\";" ^
   "  $dest = Join-Path $dir $f;" ^
