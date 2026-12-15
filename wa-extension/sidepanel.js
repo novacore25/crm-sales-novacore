@@ -503,6 +503,7 @@
                 status: autoStatus,
                 note: 'Auto-update dari Blast WA',
               });
+              void sendWaCommand({ action: 'REFRESH_PHONE', phone: target.phone });
             } else if (target.phone) {
               const upRes = await apiFetch('/api/wa-extension/lead-upsert', 'POST', {
                 phone: target.phone,

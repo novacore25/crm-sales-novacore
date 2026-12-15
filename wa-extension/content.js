@@ -819,6 +819,25 @@
       return true;
     }
 
+    if (msg.action === 'REFRESH_PHONE' && msg.phone) {
+      const p = normalizePhone(msg.phone);
+      if (p) {
+        apiFetch('/api/wa-extension/lookup', 'POST', { phones: [p] }).then((res) => {
+          if (res.ok && res.data?.results?.[p]) {
+            lookupCache.set(p, res.data.results[p]);
+            if (activePhone === p) {
+              activeLookup = res.data.results[p];
+              renderTopBar();
+              renderQuickReplies();
+            }
+            applyLeftPaneLabels();
+          }
+          sendResponse({ ok: true });
+        });
+        return true;
+      }
+    }
+
     return false;
   });
 
