@@ -279,10 +279,16 @@
         <p class="hint">
           Buka halaman katalog / affiliate TikTok Shop, pilih filter <strong>Kategori</strong> terlebih dahulu, lalu jalankan scraper langsung tanpa popup bookmarklet!
         </p>
-        <label class="field">
-          <span>Target Jumlah Leads</span>
-          <input type="number" id="scrapeTargetCount" value="50" min="1" max="500" />
-        </label>
+        <div class="filter-grid">
+          <label class="field">
+            <span>Target Jumlah Leads</span>
+            <input type="number" id="scrapeTargetCount" value="50" min="1" max="500" />
+          </label>
+          <label class="field">
+            <span>Kategori (Opsional / Auto)</span>
+            <input type="text" id="scrapeManualCategory" placeholder="Otomatis dari halaman" />
+          </label>
+        </div>
         <div class="row-actions" style="margin-top:8px;">
           <button id="scrapeStartBtn" class="btn btn-primary">▶ Mulai Scrape</button>
           <button id="scrapeStopBtn" class="btn btn-danger" disabled>⏹️ Stop &amp; Simpan</button>

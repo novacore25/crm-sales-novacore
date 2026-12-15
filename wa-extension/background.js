@@ -105,6 +105,7 @@ async function sendToWhatsAppTab(message) {
 async function sendToTikTokTab(message) {
   const tab = await findTabByUrls([
     'https://*.tiktok.com/*',
+    'https://*.tiktokshop.com/*',
     'https://*.tokopedia.com/*',
     'https://*.tiktokglobalshop.com/*',
   ]);

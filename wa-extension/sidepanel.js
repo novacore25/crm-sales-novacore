@@ -657,12 +657,13 @@
 
     $('scrapeStartBtn').addEventListener('click', async () => {
       const targetCount = Math.max(1, Number($('scrapeTargetCount').value || 50));
+      const manualCategory = ($('scrapeManualCategory')?.value || '').trim();
       $('scrapeStartBtn').disabled = true;
       $('scrapeStopBtn').disabled = false;
       $('scrapeStatusText').textContent = 'Menghubungi tab TikTok Shop...';
       $('scrapeStatusText').style.color = '#4f46e5';
 
-      const res = await sendTikTokCommand({ action: 'START_SCRAPE', targetCount });
+      const res = await sendTikTokCommand({ action: 'START_SCRAPE', targetCount, manualCategory });
       if (!res.ok) {
         $('scrapeStartBtn').disabled = false;
         $('scrapeStopBtn').disabled = true;

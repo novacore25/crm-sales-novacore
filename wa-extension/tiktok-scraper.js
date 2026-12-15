@@ -20,42 +20,62 @@
   }
 
   async function getCategory() {
-    const cascader = document.querySelector('[data-tid="m4b_cascader"], .arco-cascader');
-    if (!cascader) return null;
-    const valEl = cascader.querySelector('.arco-cascader-view-value');
-    if (!valEl) return null;
-    const rawVal = (valEl.innerText || '').trim();
-    if (!rawVal || rawVal.toLowerCase() === 'category') return null;
+    const cascader = document.querySelector('[data-tid="m4b_cascader"], .arco-cascader, [class*="cascader"]');
+    if (cascader) {
+      const valEl =
+        cascader.querySelector('.arco-cascader-view-value, .arco-select-view-value, [class*="view-value"]') ||
+        cascader;
+      const rawVal = (valEl.innerText || valEl.textContent || '').trim();
+      if (rawVal && rawVal.toLowerCase() !== 'category') {
+        let fullText = '';
+        const hoverTarget = cascader.querySelector('.arco-tooltip-open') || valEl || cascader;
+        hoverTarget.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+        hoverTarget.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        await wait(350);
 
-    let fullText = '';
-    const hoverTarget = cascader.querySelector('.arco-tooltip-open') || valEl || cascader;
-    hoverTarget.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-    hoverTarget.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    await wait(350);
+        const tooltips = Array.from(document.querySelectorAll('.arco-tooltip-content, .arco-tooltip, [role="tooltip"]'));
+        for (const tip of tooltips) {
+          const t = (tip.innerText || '').trim();
+          if (t && (t.includes('/') || t.length > 3)) {
+            fullText = t;
+            break;
+          }
+        }
 
-    const tooltips = Array.from(document.querySelectorAll('.arco-tooltip-content, .arco-tooltip, [role="tooltip"]'));
-    for (const tip of tooltips) {
-      const t = (tip.innerText || '').trim();
-      if (t && (t.includes('/') || t.length > 3)) {
-        fullText = t;
-        break;
+        hoverTarget.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+        document.querySelectorAll('.arco-tooltip').forEach((el) => el.style.setProperty('display', 'none', 'important'));
+
+        if (!fullText) {
+          const titleNode = cascader.querySelector('[title]');
+          fullText = titleNode && titleNode.getAttribute('title') ? titleNode.getAttribute('title') : rawVal;
+        }
+
+        if (fullText) {
+          const first = fullText.split('/')[0].split('>')[0].split('\n')[0].trim();
+          if (first && first !== '...' && first.toLowerCase() !== 'category') {
+            return first;
+          }
+        }
       }
     }
 
-    hoverTarget.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
-    document.querySelectorAll('.arco-tooltip').forEach((el) => el.style.setProperty('display', 'none', 'important'));
-
-    if (!fullText) {
-      const titleNode = cascader.querySelector('[title]');
-      fullText = titleNode && titleNode.getAttribute('title') ? titleNode.getAttribute('title') : rawVal;
-    }
-
-    if (fullText) {
-      const first = fullText.split('/')[0].split('>')[0].split('\n')[0].trim();
-      if (first && first !== '...' && first.toLowerCase() !== 'category') {
-        return first;
+    // Fallback: look for any select/cascader filter chip that holds a known category value
+    const candidates = Array.from(
+      document.querySelectorAll('.arco-select-view-value, .arco-cascader-view-value, [data-tid*="category"]'),
+    );
+    for (const el of candidates) {
+      const txt = (el.innerText || el.textContent || '').trim();
+      if (
+        txt &&
+        txt.length > 2 &&
+        !/^(category|price range|commission rate|stock|live promotions|products sold|total shop ads|product name|all)$/i.test(
+          txt,
+        )
+      ) {
+        return txt.split('/')[0].split('>')[0].split('\n')[0].trim();
       }
     }
+
     return null;
   }
 
@@ -75,12 +95,12 @@
     return box;
   }
 
-  async function runScrape(targetCount = 50) {
+  async function runScrape(targetCount = 50, manualCategory = '') {
     if (isScraping) return { ok: false, error: 'Scraping sedang berjalan.' };
 
-    const selectedCategory = await getCategory();
+    const selectedCategory = (manualCategory || '').trim() || (await getCategory());
     if (!selectedCategory) {
-      const err = 'Kategori produk belum dipilih! Pilih filter Kategori terlebih dahulu di TikTok Shop.';
+      const err = 'Kategori produk belum terdeteksi! Pilih filter Kategori di TikTok Shop atau isi kolom Kategori di Side Panel.';
       alert('⚠️ ' + err);
       return { ok: false, error: err };
     }
@@ -386,7 +406,7 @@
     if (!msg || !msg.action) return false;
 
     if (msg.action === 'START_SCRAPE') {
-      runScrape(Number(msg.targetCount || 50)).then(sendResponse);
+      runScrape(Number(msg.targetCount || 50), msg.manualCategory || '').then(sendResponse);
       return true;
     }
 

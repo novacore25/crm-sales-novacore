@@ -13,6 +13,7 @@
   "host_permissions": [
     "https://web.whatsapp.com/*",
     "https://*.tiktok.com/*",
+    "https://*.tiktokshop.com/*",
     "https://*.tokopedia.com/*",
     "https://*.tiktokglobalshop.com/*",
     "https://sales.tntkreatif.com/*",
@@ -47,6 +48,7 @@
     {
       "matches": [
         "https://*.tiktok.com/*",
+        "https://*.tiktokshop.com/*",
         "https://*.tokopedia.com/*",
         "https://*.tiktokglobalshop.com/*"
       ],
