@@ -53,10 +53,45 @@ async function apiFetch({ path, method = 'GET', body = null }) {
 }
 
 async function findTabByUrls(urls) {
+  const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const activeTab = activeTabs?.[0];
+  if (activeTab?.url) {
+    const matchesActive = urls.some((pattern) => {
+      const hostPart = pattern.replace('https://', '').replace('/*', '').replace('*.', '');
+      return activeTab.url.includes(hostPart);
+    });
+    if (matchesActive) return activeTab;
+  }
+
   const tabs = await chrome.tabs.query({ url: urls });
   if (!tabs || tabs.length === 0) return null;
-  const active = tabs.find((t) => t.active);
-  return active || tabs[0];
+  return tabs.find((t) => t.active) || tabs[0];
+}
+
+async function sendMessageWithAutoInject(tabId, message, jsFiles, cssFiles = []) {
+  try {
+    const res = await chrome.tabs.sendMessage(tabId, message);
+    return res ?? { ok: true };
+  } catch (err) {
+    const msg = err?.message || '';
+    if (msg.includes('Receiving end does not exist') || msg.includes('Could not establish connection')) {
+      try {
+        if (cssFiles.length > 0) {
+          await chrome.scripting.insertCSS({ target: { tabId }, files: cssFiles }).catch(() => {});
+        }
+        await chrome.scripting.executeScript({ target: { tabId }, files: jsFiles });
+        await new Promise((r) => setTimeout(r, 300));
+        const retryRes = await chrome.tabs.sendMessage(tabId, message);
+        return retryRes ?? { ok: true };
+      } catch (injectErr) {
+        return {
+          ok: false,
+          error: `Gagal inject script ke tab (${injectErr?.message || msg}). Silakan refresh halaman (F5) sekali.`,
+        };
+      }
+    }
+    return { ok: false, error: msg || 'Gagal berkomunikasi dengan tab.' };
+  }
 }
 
 async function sendToWhatsAppTab(message) {
@@ -64,12 +99,7 @@ async function sendToWhatsAppTab(message) {
   if (!tab?.id) {
     return { ok: false, error: 'Tab web.whatsapp.com belum dibuka.' };
   }
-  try {
-    const res = await chrome.tabs.sendMessage(tab.id, message);
-    return res ?? { ok: true };
-  } catch (err) {
-    return { ok: false, error: err?.message || 'Gagal berkomunikasi dengan tab WhatsApp Web. Coba refresh tab WA.' };
-  }
+  return sendMessageWithAutoInject(tab.id, message, ['content.js'], ['content.css']);
 }
 
 async function sendToTikTokTab(message) {
@@ -81,12 +111,7 @@ async function sendToTikTokTab(message) {
   if (!tab?.id) {
     return { ok: false, error: 'Tab TikTok Shop belum dibuka.' };
   }
-  try {
-    const res = await chrome.tabs.sendMessage(tab.id, message);
-    return res ?? { ok: true };
-  } catch (err) {
-    return { ok: false, error: err?.message || 'Gagal berkomunikasi dengan tab TikTok Shop. Coba refresh tab TikTok Shop.' };
-  }
+  return sendMessageWithAutoInject(tab.id, message, ['tiktok-scraper.js']);
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
